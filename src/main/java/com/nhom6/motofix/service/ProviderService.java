@@ -204,7 +204,7 @@ public class ProviderService {
             );
             for (BookingOffer o : waitingOffers) {
                 webSocketSyncService.notifyOfferExpired(provider.getId(), o.getId(), o.getBooking().getId());
-                webSocketSyncService.notifyOfferExpiredForBooking(o.getBooking().getId(), o.getId());
+                webSocketSyncService.notifyOfferExpiredForBooking(o.getBooking().getId(), o.getId(), provider.getId());
             }
         }
 

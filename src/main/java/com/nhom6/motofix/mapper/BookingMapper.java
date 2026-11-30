@@ -36,7 +36,38 @@ public interface BookingMapper {
     @Mapping(target = "reviewDeadline", expression = "java(extractReviewDeadline(booking))")
     @Mapping(target = "isReviewed", expression = "java(booking.getReview() != null)")
     @Mapping(target = "totalAmount", expression = "java(extractAcceptedTotalAmount(booking))")
+    @Mapping(target = "totalProviders", ignore = true)
     BookingResponse toBookingResponse(Booking booking);
+
+    default BookingResponse toBookingResponse(Booking booking, Integer totalProviders) {
+        BookingResponse base = toBookingResponse(booking);
+        if (base == null) {
+            return null;
+        }
+        return new BookingResponse(
+                base.id(),
+                base.status(),
+                base.problemDescription(),
+                base.address(),
+                base.latitude(),
+                base.longitude(),
+                base.vehicleBrand(),
+                base.vehicleModel(),
+                base.vehicleLicensePlate(),
+                base.media(),
+                base.createdAt(),
+                base.updatedAt(),
+                base.completedAt(),
+                base.reviewDeadline(),
+                base.isReviewed(),
+                base.customerId(),
+                base.providerId(),
+                base.paymentMethod(),
+                base.totalAmount(),
+                base.searchRound(),
+                totalProviders
+        );
+    }
 
     default java.time.LocalDateTime extractReviewDeadline(Booking booking) {
         if (booking == null) {

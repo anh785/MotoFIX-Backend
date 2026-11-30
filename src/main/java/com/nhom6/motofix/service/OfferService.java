@@ -76,7 +76,7 @@ public class OfferService {
         offer.setStatus(OfferStatus.ACCEPTED);
         BookingOffer saved = offerRepository.save(offer);
 
-        webSocketSyncService.notifyOfferAccepted(offer.getBooking(), saved, user);
+        webSocketSyncService.notifyOfferAccepted(offer.getBooking(), saved, offer.getProvider(), user);
 
         return offerMapper.toOfferResultResponse(saved);
     }
@@ -102,8 +102,8 @@ public class OfferService {
             throw new ConflictException("Thợ đang có công việc cứu hộ đang thực hiện, không thể nhận thêm yêu cầu");
         }
 
-        // Tìm theo cả offerId và provider của người đăng nhập, offer của thợ khác sẽ ra 404
-        var offer = offerRepository.findByIdAndProvider_Id(offerId, provider.getId())
+        // Tìm theo cả offerId và provider của người đăng nhập với khóa bi quan tránh double-accept đồng thời
+        var offer = offerRepository.findByIdAndProvider_IdWithLock(offerId, provider.getId())
                 .orElseThrow(() -> new ResourceNotFoundException("Offer not exists: " + offerId));
 
         if (offer.getStatus() != OfferStatus.PENDING) {

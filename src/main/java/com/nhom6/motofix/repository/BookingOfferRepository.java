@@ -3,7 +3,9 @@ package com.nhom6.motofix.repository;
 import com.nhom6.motofix.entity.BookingOffer;
 import com.nhom6.motofix.enums.BookingStatus;
 import com.nhom6.motofix.enums.OfferStatus;
+import jakarta.persistence.LockModeType;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
@@ -18,6 +20,13 @@ public interface BookingOfferRepository extends JpaRepository<BookingOffer, UUID
     List<BookingOffer> findByProvider_IdAndStatus(UUID providerId, OfferStatus status);
 
     Optional<BookingOffer> findByIdAndProvider_Id(UUID id, UUID providerId);
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT o FROM BookingOffer o WHERE o.id = :id AND o.provider.id = :providerId")
+    Optional<BookingOffer> findByIdAndProvider_IdWithLock(@Param("id") UUID id, @Param("providerId") UUID providerId);
+
+    @Query("SELECT COUNT(DISTINCT o.provider.id) FROM BookingOffer o WHERE o.booking.id = :bookingId")
+    long countDistinctProvidersByBookingId(@Param("bookingId") UUID bookingId);
 
     List<BookingOffer> findByBookingId(UUID bookingId);
 

@@ -168,7 +168,7 @@ public class BookingService {
         webSocketSyncService.notifyBookingStatusChanged(saved, SyncEventType.BOOKING_STATUS_CHANGED, user, "Đang tìm kiếm thợ cứu hộ gần bạn", null);
 
         Booking responseBooking = bookingRepository.findByIdWithDetails(saved.getId()).orElse(saved);
-        return bookingMapper.toBookingResponse(responseBooking);
+        return bookingMapper.toBookingResponse(responseBooking, savedOffers.size());
     }
 
     /**
@@ -181,7 +181,9 @@ public class BookingService {
         List<Booking> customerBookings = bookingRepository.findActiveBookingsByCustomerId(
                 userId, UserService.ACTIVE_CUSTOMER_STATUSES);
         if (!customerBookings.isEmpty()) {
-            return bookingMapper.toBookingResponse(customerBookings.get(0));
+            Booking active = customerBookings.get(0);
+            int totalProviders = (int) bookingOfferRepository.countDistinctProvidersByBookingId(active.getId());
+            return bookingMapper.toBookingResponse(active, totalProviders);
         }
 
         // 2. Kiểm tra đơn mở ở vai thợ
@@ -190,7 +192,9 @@ public class BookingService {
             List<Booking> providerBookings = bookingRepository.findActiveBookingsByProviderId(
                     profileOpt.get().getId(), UserService.ACTIVE_PROVIDER_STATUSES);
             if (!providerBookings.isEmpty()) {
-                return bookingMapper.toBookingResponse(providerBookings.get(0));
+                Booking active = providerBookings.get(0);
+                int totalProviders = (int) bookingOfferRepository.countDistinctProvidersByBookingId(active.getId());
+                return bookingMapper.toBookingResponse(active, totalProviders);
             }
         }
 
@@ -217,7 +221,8 @@ public class BookingService {
             throw new AccessDeniedException("You do not have permission to view this booking");
         }
 
-        return bookingMapper.toBookingResponse(booking);
+        int totalProviders = (int) bookingOfferRepository.countDistinctProvidersByBookingId(bookingId);
+        return bookingMapper.toBookingResponse(booking, totalProviders);
     }
 
     // Lấy danh sách offer Accepted
@@ -233,32 +238,13 @@ public class BookingService {
         List<BookingOffer> offers = bookingOfferRepository.findByBookingIdAndStatusWithProvider(
                 bookingId, OfferStatus.ACCEPTED);
 
-        return offers.stream().map(offer -> {
-            var provider = offer.getProvider();
-            var user = provider.getUser();
-            return new BookingOfferSummaryResponse(
-                    offer.getId(),
-                    offer.getId(),
-                    booking.getId(),
-                    offer.getStatus(),
-                    offer.getEstimatedMin(),
-                    offer.getEstimatedMax(),
-                    offer.getEstimatedArrivalMinutes(),
-                    offer.getNote(),
-                    offer.getDistanceM(),
-                    offer.getCreatedAt(),
-                    offer.getExpiresAt(),
-                    provider.getId(),
-                    provider.getBusinessName(),
-                    user != null ? user.getFullName() : null,
-                    user != null ? user.getPhone() : null,
-                    user != null ? user.getAvatarUrl() : null,
-                    provider.getRatingAvg(),
-                    provider.getRatingCount(),
-                    provider.getBaseLat(),
-                    provider.getBaseLng()
-            );
-        }).toList();
+        return offers.stream()
+                .map(offer -> BookingOfferSummaryResponse.from(
+                        offer,
+                        offer.getProvider(),
+                        offer.getProvider() != null ? offer.getProvider().getUser() : null
+                ))
+                .toList();
     }
 
     // Chọn thợ cho booking
@@ -323,7 +309,16 @@ public class BookingService {
                 List.of(OfferStatus.PENDING, OfferStatus.ACCEPTED)
         );
 
-        // 6. Expire toàn bộ các offer còn mở (PENDING và ACCEPTED) của thợ này trên các booking SEARCHING khác
+        // 6. Lấy các offer đang chờ (PENDING/ACCEPTED) của thợ này trên các booking SEARCHING khác để thông báo WS sau commit
+        List<BookingOffer> otherWaitingOffers = bookingOfferRepository.findWaitingOffersForProvider(
+                        providerId,
+                        List.of(OfferStatus.PENDING, OfferStatus.ACCEPTED),
+                        BookingStatus.SEARCHING
+                ).stream()
+                .filter(o -> !o.getBooking().getId().equals(bookingId))
+                .toList();
+
+        // Expire toàn bộ các offer còn mở (PENDING và ACCEPTED) của thợ này trên các booking SEARCHING khác
         bookingOfferRepository.expireOffersForProvider(
                 providerId,
                 OfferStatus.EXPIRED,
@@ -338,8 +333,12 @@ public class BookingService {
         for (BookingOffer o : remainingOffers) {
             if (o.getProvider() != null && !o.getProvider().getId().equals(providerId)) {
                 webSocketSyncService.notifyOfferExpired(o.getProvider().getId(), o.getId(), bookingId);
-                webSocketSyncService.notifyOfferExpiredForBooking(bookingId, o.getId());
+                webSocketSyncService.notifyOfferExpiredForBooking(bookingId, o.getId(), o.getProvider().getId());
             }
+        }
+        for (BookingOffer other : otherWaitingOffers) {
+            webSocketSyncService.notifyOfferExpired(providerId, other.getId(), other.getBooking().getId());
+            webSocketSyncService.notifyOfferExpiredForBooking(other.getBooking().getId(), other.getId(), providerId);
         }
 
         Booking responseBooking = bookingRepository.findByIdWithDetails(saved.getId()).orElse(saved);
@@ -431,14 +430,19 @@ public class BookingService {
             }
         }
 
+        int totalProviders = (int) bookingOfferRepository.countDistinctProvidersByBookingId(bookingId);
+
         String message = newOffers.isEmpty()
                 ? "Không tìm thấy thợ khả dụng trong bán kính " + (int) radiusKm + " km"
                 : "Đang tìm thợ trong bán kính " + (int) radiusKm + " km";
 
-        log.info("Triggered search round {} (radius {}m) for booking {}: dispatched {} offers",
-                nextRound, radiusM, bookingId, newOffers.size());
+        log.info("Triggered search round {} (radius {}m) for booking {}: dispatched {} offers, totalProviders={}",
+                nextRound, radiusM, bookingId, newOffers.size(), totalProviders);
 
-        return new SearchRoundResponse(nextRound, radiusKm, newOffers.size(), message);
+        SearchRoundResponse response = new SearchRoundResponse(nextRound, radiusKm, newOffers.size(), totalProviders, message);
+        webSocketSyncService.notifySearchRoundUpdated(booking, response, user);
+
+        return response;
     }
 
     @Transactional

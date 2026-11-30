@@ -191,7 +191,7 @@ public class UserService {
                 );
                 for (BookingOffer o : waitingOffers) {
                     webSocketSyncService.notifyOfferExpired(profile.getId(), o.getId(), o.getBooking().getId());
-                    webSocketSyncService.notifyOfferExpiredForBooking(o.getBooking().getId(), o.getId());
+                    webSocketSyncService.notifyOfferExpiredForBooking(o.getBooking().getId(), o.getId(), profile.getId());
                 }
                 log.info("Provider {} switched to CUSTOMER: set offline and expired pending/accepted offers", profile.getId());
             }

@@ -1,9 +1,13 @@
 package com.nhom6.motofix.service;
 
+import com.nhom6.motofix.dto.respond.BookingOfferSummaryResponse;
 import com.nhom6.motofix.dto.respond.IncomingOfferResponse;
+import com.nhom6.motofix.dto.respond.OfferExpiredData;
+import com.nhom6.motofix.dto.respond.SearchRoundResponse;
 import com.nhom6.motofix.dto.respond.SyncEventPayload;
 import com.nhom6.motofix.entity.Booking;
 import com.nhom6.motofix.entity.BookingOffer;
+import com.nhom6.motofix.entity.ProviderProfile;
 import com.nhom6.motofix.entity.User;
 import com.nhom6.motofix.enums.SyncEventType;
 import com.nhom6.motofix.websocket.BookingSyncApplicationEvent;
@@ -43,11 +47,17 @@ public class WebSocketSyncService {
 
     /**
      * Thông báo cho khách hàng khi thợ đồng ý nhận offer và gửi báo giá sơ bộ.
+     * Payload data chứa đầy đủ thông tin offer + thợ (BookingOfferSummaryResponse) để Frontend cập nhật danh sách theo providerId.
      * Destination: /topic/bookings/{bookingId}
      */
-    public void notifyOfferAccepted(Booking booking, BookingOffer offer, User providerUser) {
+    public void notifyOfferAccepted(Booking booking, BookingOffer offer, ProviderProfile provider, User providerUser) {
         if (booking == null || offer == null) return;
         String dest = "/topic/bookings/" + booking.getId();
+        BookingOfferSummaryResponse summary = BookingOfferSummaryResponse.from(
+                offer,
+                provider != null ? provider : offer.getProvider(),
+                providerUser
+        );
         SyncEventPayload payload = SyncEventPayload.of(
                 SyncEventType.OFFER_ACCEPTED,
                 booking.getId(),
@@ -56,8 +66,32 @@ public class WebSocketSyncService {
                 null,
                 providerUser != null ? providerUser.getId() : null,
                 "Thợ đã phản hồi đồng ý cứu hộ",
-                offer.getId(),
+                summary,
                 "/api/bookings/" + booking.getId() + "/offers"
+        );
+        eventPublisher.publishEvent(new BookingSyncApplicationEvent(dest, payload));
+    }
+
+    public void notifyOfferAccepted(Booking booking, BookingOffer offer, User providerUser) {
+        notifyOfferAccepted(booking, offer, offer != null ? offer.getProvider() : null, providerUser);
+    }
+
+    /**
+     * Thông báo cập nhật vòng tìm kiếm và tổng số thợ đã gửi yêu cầu (totalProviders) khi mở rộng bán kính.
+     * Destination: /topic/bookings/{bookingId}
+     */
+    public void notifySearchRoundUpdated(Booking booking, SearchRoundResponse searchRound, User actor) {
+        if (booking == null || searchRound == null) return;
+        String dest = "/topic/bookings/" + booking.getId();
+        SyncEventPayload payload = SyncEventPayload.of(
+                SyncEventType.SEARCH_ROUND_UPDATED,
+                booking.getId(),
+                booking.getStatus(),
+                null,
+                actor != null ? actor.getId() : null,
+                searchRound.message(),
+                searchRound,
+                "/api/bookings/" + booking.getId()
         );
         eventPublisher.publishEvent(new BookingSyncApplicationEvent(dest, payload));
     }
@@ -84,10 +118,10 @@ public class WebSocketSyncService {
     }
 
     /**
-     * Thông báo cho khách hàng khi một offer hết hiệu lực hoặc thợ không còn online / logout.
+     * Thông báo cho khách hàng khi một offer hết hiệu lực hoặc thợ không còn online / logout / đã được chọn ở đơn khác.
      * Destination: /topic/bookings/{bookingId}
      */
-    public void notifyOfferExpiredForBooking(UUID bookingId, UUID offerId) {
+    public void notifyOfferExpiredForBooking(UUID bookingId, UUID offerId, UUID providerId) {
         if (bookingId == null || offerId == null) return;
         String dest = "/topic/bookings/" + bookingId;
         SyncEventPayload payload = SyncEventPayload.of(
@@ -98,10 +132,14 @@ public class WebSocketSyncService {
                 null,
                 null,
                 "Một thợ không còn online hoặc offer đã hết hiệu lực",
-                offerId,
+                new OfferExpiredData(offerId, providerId, bookingId),
                 "/api/bookings/" + bookingId + "/offers"
         );
         eventPublisher.publishEvent(new BookingSyncApplicationEvent(dest, payload));
+    }
+
+    public void notifyOfferExpiredForBooking(UUID bookingId, UUID offerId) {
+        notifyOfferExpiredForBooking(bookingId, offerId, null);
     }
 
     /**

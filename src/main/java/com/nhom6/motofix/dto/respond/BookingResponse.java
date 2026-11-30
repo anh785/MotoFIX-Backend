@@ -30,8 +30,34 @@ public record BookingResponse(
         UUID providerId,
         PaymentMethod paymentMethod,
         BigDecimal totalAmount,
-        Integer searchRound
+        Integer searchRound,
+        Integer totalProviders
 ) {
+    public BookingResponse(
+            UUID id,
+            BookingStatus status,
+            String problemDescription,
+            String address,
+            Double latitude,
+            Double longitude,
+            String vehicleBrand,
+            String vehicleModel,
+            String vehicleLicensePlate,
+            List<UploadMediaResponse> media,
+            LocalDateTime createdAt,
+            LocalDateTime updatedAt,
+            LocalDateTime completedAt,
+            LocalDateTime reviewDeadline,
+            Boolean isReviewed,
+            UUID customerId,
+            UUID providerId,
+            PaymentMethod paymentMethod,
+            BigDecimal totalAmount,
+            Integer searchRound
+    ) {
+        this(id, status, problemDescription, address, latitude, longitude, vehicleBrand, vehicleModel, vehicleLicensePlate, media, createdAt, updatedAt, completedAt, reviewDeadline, isReviewed, customerId, providerId, paymentMethod, totalAmount, searchRound, null);
+    }
+
     public BookingResponse(
             UUID id,
             BookingStatus status,
@@ -51,7 +77,7 @@ public record BookingResponse(
             BigDecimal totalAmount,
             Integer searchRound
     ) {
-        this(id, status, problemDescription, address, latitude, longitude, vehicleBrand, vehicleModel, vehicleLicensePlate, media, createdAt, updatedAt, null, null, null, customerId, providerId, paymentMethod, totalAmount, searchRound);
+        this(id, status, problemDescription, address, latitude, longitude, vehicleBrand, vehicleModel, vehicleLicensePlate, media, createdAt, updatedAt, null, null, null, customerId, providerId, paymentMethod, totalAmount, searchRound, null);
     }
 
     public BookingResponse(
@@ -67,7 +93,7 @@ public record BookingResponse(
             PaymentMethod paymentMethod,
             BigDecimal totalAmount
     ) {
-        this(id, status, problemDescription, null, latitude, longitude, null, null, null, media, createdAt, null, null, null, null, customerId, providerId, paymentMethod, totalAmount, 1);
+        this(id, status, problemDescription, null, latitude, longitude, null, null, null, media, createdAt, null, null, null, null, customerId, providerId, paymentMethod, totalAmount, 1, null);
     }
 
     public BookingResponse(
@@ -88,7 +114,7 @@ public record BookingResponse(
             PaymentMethod paymentMethod,
             BigDecimal totalAmount
     ) {
-        this(id, status, problemDescription, address, latitude, longitude, vehicleBrand, vehicleModel, vehicleLicensePlate, media, createdAt, updatedAt, null, null, null, customerId, providerId, paymentMethod, totalAmount, 1);
+        this(id, status, problemDescription, address, latitude, longitude, vehicleBrand, vehicleModel, vehicleLicensePlate, media, createdAt, updatedAt, null, null, null, customerId, providerId, paymentMethod, totalAmount, 1, null);
     }
 }
 

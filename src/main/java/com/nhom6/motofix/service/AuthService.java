@@ -169,7 +169,7 @@ public class AuthService {
             );
             for (BookingOffer o : waitingOffers) {
                 webSocketSyncService.notifyOfferExpired(profile.getId(), o.getId(), o.getBooking().getId());
-                webSocketSyncService.notifyOfferExpiredForBooking(o.getBooking().getId(), o.getId());
+                webSocketSyncService.notifyOfferExpiredForBooking(o.getBooking().getId(), o.getId(), profile.getId());
             }
             log.info("Provider {} logged out: set offline and expired waiting offers", profile.getId());
         }

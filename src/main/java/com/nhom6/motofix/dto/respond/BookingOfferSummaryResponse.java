@@ -1,5 +1,8 @@
 package com.nhom6.motofix.dto.respond;
 
+import com.nhom6.motofix.entity.BookingOffer;
+import com.nhom6.motofix.entity.ProviderProfile;
+import com.nhom6.motofix.entity.User;
 import com.nhom6.motofix.enums.OfferStatus;
 
 import java.math.BigDecimal;
@@ -28,4 +31,28 @@ public record BookingOfferSummaryResponse(
         Float baseLat,
         Float baseLng
 ) {
+    public static BookingOfferSummaryResponse from(BookingOffer offer, ProviderProfile provider, User user) {
+        return new BookingOfferSummaryResponse(
+                offer.getId(),
+                offer.getId(),
+                offer.getBooking() != null ? offer.getBooking().getId() : null,
+                offer.getStatus(),
+                offer.getEstimatedMin(),
+                offer.getEstimatedMax(),
+                offer.getEstimatedArrivalMinutes(),
+                offer.getNote(),
+                offer.getDistanceM(),
+                offer.getCreatedAt(),
+                offer.getExpiresAt(),
+                provider != null ? provider.getId() : null,
+                provider != null ? provider.getBusinessName() : null,
+                user != null ? user.getFullName() : null,
+                user != null ? user.getPhone() : null,
+                user != null ? user.getAvatarUrl() : null,
+                provider != null ? provider.getRatingAvg() : null,
+                provider != null ? provider.getRatingCount() : 0,
+                provider != null ? provider.getBaseLat() : null,
+                provider != null ? provider.getBaseLng() : null
+        );
+    }
 }
