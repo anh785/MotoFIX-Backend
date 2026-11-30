@@ -36,6 +36,10 @@ public interface ProviderProfileRepository extends JpaRepository<ProviderProfile
     @Query("SELECT p FROM ProviderProfile p WHERE p.id = :id")
     Optional<ProviderProfile> findByIdWithLock(@Param("id") UUID id);
 
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT p FROM ProviderProfile p WHERE p.id IN :ids ORDER BY p.id ASC")
+    List<ProviderProfile> findAllByIdInWithLock(@Param("ids") List<UUID> ids);
+
     @Query("SELECT p FROM ProviderProfile p LEFT JOIN FETCH p.user WHERE p.id = :id")
     Optional<ProviderProfile> findByIdWithUser(@Param("id") UUID id);
 
@@ -103,6 +107,14 @@ public interface ProviderProfileRepository extends JpaRepository<ProviderProfile
                 AND bo.provider_id = p.id
                 AND bo.status IN ('PENDING', 'ACCEPTED')
           )
+          AND (
+              SELECT COUNT(*) FROM booking_offers bo
+              JOIN bookings b ON b.id = bo.booking_id
+              WHERE bo.provider_id = p.id
+                AND bo.status = 'PENDING'
+                AND bo.expires_at > :now
+                AND b.status = 'SEARCHING'
+          ) < 10
         ORDER BY "distanceM"
         LIMIT :limit
         """, nativeQuery = true)
@@ -112,5 +124,6 @@ public interface ProviderProfileRepository extends JpaRepository<ProviderProfile
             @Param("radiusM") double radiusM,
             @Param("bookingId") UUID bookingId,
             @Param("customerId") UUID customerId,
-            @Param("limit") int limit);
+            @Param("limit") int limit,
+            @Param("now") java.time.LocalDateTime now);
 }

@@ -41,13 +41,7 @@ public class OfferService {
         offer.setStatus(OfferStatus.DECLINED);
         BookingOffer saved = offerRepository.save(offer);
 
-        webSocketSyncService.notifyBookingStatusChanged(
-                offer.getBooking(),
-                SyncEventType.OFFER_DECLINED,
-                user,
-                "Thợ đã từ chối yêu cầu cứu hộ",
-                offer.getId()
-        );
+        webSocketSyncService.notifyOfferDeclined(offer.getBooking(), saved, offer.getProvider(), user);
 
         return offerMapper.toOfferResultResponse(saved);
     }

@@ -338,9 +338,11 @@ class OfferStatsAndRealtimeSyncTests {
         }
         pool.shutdown();
 
-        // Phải có 2 sự kiện OFFER_ACCEPTED với đầy đủ thông tin BookingOfferSummaryResponse
+        // Phải có 2 sự kiện OFFER_ACCEPTED trên topic của booking với đầy đủ thông tin BookingOfferSummaryResponse
+        final UUID bookingId = booking.getId();
         List<BookingSyncApplicationEvent> acceptedEvents = webSocketEventBridge.getCapturedEvents().stream()
-                .filter(e -> e.payload().eventType() == SyncEventType.OFFER_ACCEPTED)
+                .filter(e -> e.destination().equals("/topic/bookings/" + bookingId)
+                        && e.payload().eventType() == SyncEventType.OFFER_ACCEPTED)
                 .toList();
         assertEquals(2, acceptedEvents.size());
 

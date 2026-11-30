@@ -107,7 +107,7 @@ class OfferServiceUnitTests {
 
         // Xác nhận không chạy lại hàm quét vị trí, không đếm và không truy vấn lại toàn bộ danh sách offer
         verify(providerProfileRepository, never()).findNearbyEligibleProviders(
-                anyDouble(), anyDouble(), anyDouble(), any(), any(), anyInt());
+                anyDouble(), anyDouble(), anyDouble(), any(), any(), anyInt(), any());
         verify(offerRepository, never()).countDistinctProvidersByBookingId(any());
         verify(offerRepository, never()).findByBookingIdAndStatusWithProvider(any(), any());
         verify(offerRepository, never()).findByBookingId(any());

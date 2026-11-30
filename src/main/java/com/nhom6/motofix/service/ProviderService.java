@@ -291,10 +291,21 @@ public class ProviderService {
 
         LocalDateTime now = LocalDateTime.now(clock);
 
-        // Đọc cả offer PENDING còn hạn và các offer ACCEPTED đang chờ khách chọn trên đơn SEARCHING
-        return bookingOfferRepository.findIncomingOffersForProvider(providerId, now, BookingStatus.SEARCHING)
+        // Chỉ trả về offer PENDING còn hiệu lực trên booking đang SEARCHING
+        return bookingOfferRepository.findPendingIncomingOffersForProvider(providerId, now, BookingStatus.SEARCHING)
                 .stream()
-                .sorted(Comparator.comparing(BookingOffer::getCreatedAt).reversed())
+                .map(this::toResponse)
+                .toList();
+    }
+
+    @Transactional(readOnly = true)
+    public List<IncomingOfferResponse> getAcceptedOffers(User user) {
+        UUID providerId = providerProfileRepository.findIdByUserId(user.getId())
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Provider profile not found"));
+
+        // Chỉ trả về offer ACCEPTED trên booking vẫn đang SEARCHING (không áp dụng expiresAt của PENDING)
+        return bookingOfferRepository.findAcceptedOffersForProvider(providerId, BookingStatus.SEARCHING)
+                .stream()
                 .map(this::toResponse)
                 .toList();
     }

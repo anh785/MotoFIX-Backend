@@ -118,13 +118,58 @@ public interface BookingOfferRepository extends JpaRepository<BookingOffer, UUID
         LEFT JOIN FETCH b.media
         WHERE o.provider.id = :providerId
           AND b.status = :searchingStatus
-          AND (
-            (o.status = 'PENDING' AND o.expiresAt > :now)
-            OR o.status = 'ACCEPTED'
-          )
+          AND o.status = com.nhom6.motofix.enums.OfferStatus.PENDING
+          AND o.expiresAt > :now
+        ORDER BY o.createdAt DESC
         """)
-    List<BookingOffer> findIncomingOffersForProvider(
+    List<BookingOffer> findPendingIncomingOffersForProvider(
             @Param("providerId") UUID providerId,
             @Param("now") LocalDateTime now,
             @Param("searchingStatus") BookingStatus searchingStatus);
+
+    @Query("""
+        SELECT o FROM BookingOffer o
+        JOIN FETCH o.booking b
+        LEFT JOIN FETCH b.media
+        WHERE o.provider.id = :providerId
+          AND b.status = :searchingStatus
+          AND o.status = com.nhom6.motofix.enums.OfferStatus.ACCEPTED
+        ORDER BY o.createdAt DESC
+        """)
+    List<BookingOffer> findAcceptedOffersForProvider(
+            @Param("providerId") UUID providerId,
+            @Param("searchingStatus") BookingStatus searchingStatus);
+
+    @Query("""
+        SELECT o.provider.id, COUNT(o)
+        FROM BookingOffer o
+        WHERE o.provider.id IN :providerIds
+          AND o.status = com.nhom6.motofix.enums.OfferStatus.PENDING
+          AND o.expiresAt > :now
+          AND o.booking.status = com.nhom6.motofix.enums.BookingStatus.SEARCHING
+        GROUP BY o.provider.id
+        """)
+    List<Object[]> countActivePendingOffersByProviderIds(
+            @Param("providerIds") Collection<UUID> providerIds,
+            @Param("now") LocalDateTime now);
+
+    @Query("""
+        SELECT o FROM BookingOffer o
+        JOIN FETCH o.booking b
+        JOIN FETCH o.provider p
+        WHERE o.status = :status AND o.expiresAt < :now
+        """)
+    List<BookingOffer> findExpiredPendingOffers(
+            @Param("status") OfferStatus status,
+            @Param("now") LocalDateTime now);
+
+    @Query("""
+        SELECT o FROM BookingOffer o
+        JOIN FETCH o.provider p
+        WHERE o.booking.id = :bookingId
+          AND o.status IN (:statuses)
+        """)
+    List<BookingOffer> findActiveOffersByBookingId(
+            @Param("bookingId") UUID bookingId,
+            @Param("statuses") Collection<OfferStatus> statuses);
 }

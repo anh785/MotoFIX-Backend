@@ -283,6 +283,11 @@ public class BE07RealStompIntegrationTests {
         assertEquals(SyncEventType.OFFER_ACCEPTED, custEvent1.eventType());
         assertEquals(offer1.getId(), custEvent1.offerId());
 
+        // Thợ 1 nhận OFFER_ACCEPTED để đồng bộ 2 danh sách trên các tab/thiết bị
+        SyncEventPayload p1AcceptedEvent = p1Handler.poll(5, TimeUnit.SECONDS);
+        assertNotNull(p1AcceptedEvent, "Thợ 1 phải nhận OFFER_ACCEPTED trên kênh provider");
+        assertEquals(SyncEventType.OFFER_ACCEPTED, p1AcceptedEvent.eventType());
+
         // 5. Thợ 2 chấp nhận offer
         AcceptOfferRequest req2 = new AcceptOfferRequest(
                 BigDecimal.valueOf(160000),
@@ -297,6 +302,11 @@ public class BE07RealStompIntegrationTests {
         assertNotNull(custEvent2, "Khách hàng phải nhận được sự kiện khi Thợ 2 đồng ý");
         assertEquals(SyncEventType.OFFER_ACCEPTED, custEvent2.eventType());
         assertEquals(offer2.getId(), custEvent2.offerId());
+
+        // Thợ 2 nhận OFFER_ACCEPTED để đồng bộ 2 danh sách trên các tab/thiết bị
+        SyncEventPayload p2AcceptedEvent = p2Handler.poll(5, TimeUnit.SECONDS);
+        assertNotNull(p2AcceptedEvent, "Thợ 2 phải nhận OFFER_ACCEPTED trên kênh provider");
+        assertEquals(SyncEventType.OFFER_ACCEPTED, p2AcceptedEvent.eventType());
 
         // Khách đã thấy đủ cả hai offer
         assertNotEquals(custEvent1.offerId(), custEvent2.offerId(), "Khách phải thấy 2 offer khác nhau từ 2 thợ");

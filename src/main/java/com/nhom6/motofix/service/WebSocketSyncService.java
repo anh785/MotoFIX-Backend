@@ -35,30 +35,32 @@ public class WebSocketSyncService {
         SyncEventPayload payload = SyncEventPayload.of(
                 SyncEventType.OFFER_NEW,
                 offer.bookingId(),
-                null,
+                offer.offerId(),
+                com.nhom6.motofix.enums.BookingStatus.SEARCHING,
                 null,
                 null,
                 "Có yêu cầu cứu hộ mới gần bạn",
                 offer,
-                "/api/providers/incoming-offers/" + offer.offerId()
+                "/api/providers/incoming-offers"
         );
         eventPublisher.publishEvent(new BookingSyncApplicationEvent(dest, payload));
     }
 
     /**
-     * Thông báo cho khách hàng khi thợ đồng ý nhận offer và gửi báo giá sơ bộ.
-     * Payload data chứa đầy đủ thông tin offer + thợ (BookingOfferSummaryResponse) để Frontend cập nhật danh sách theo providerId.
-     * Destination: /topic/bookings/{bookingId}
+     * Thông báo cho khách hàng và đồng bộ 2 danh sách của thợ khi thợ đồng ý nhận offer:
+     * - /topic/bookings/{bookingId}: gửi BookingOfferSummaryResponse cho khách hàng.
+     * - /topic/providers/{providerId}/offers: gửi IncomingOfferResponse để thợ chuyển offer từ PENDING sang ACCEPTED.
      */
     public void notifyOfferAccepted(Booking booking, BookingOffer offer, ProviderProfile provider, User providerUser) {
         if (booking == null || offer == null) return;
-        String dest = "/topic/bookings/" + booking.getId();
+        ProviderProfile resolvedProvider = provider != null ? provider : offer.getProvider();
+        String bookingDest = "/topic/bookings/" + booking.getId();
         BookingOfferSummaryResponse summary = BookingOfferSummaryResponse.from(
                 offer,
-                provider != null ? provider : offer.getProvider(),
+                resolvedProvider,
                 providerUser
         );
-        SyncEventPayload payload = SyncEventPayload.of(
+        SyncEventPayload customerPayload = SyncEventPayload.of(
                 SyncEventType.OFFER_ACCEPTED,
                 booking.getId(),
                 offer.getId(),
@@ -69,7 +71,57 @@ public class WebSocketSyncService {
                 summary,
                 "/api/bookings/" + booking.getId() + "/offers"
         );
-        eventPublisher.publishEvent(new BookingSyncApplicationEvent(dest, payload));
+        eventPublisher.publishEvent(new BookingSyncApplicationEvent(bookingDest, customerPayload));
+
+        if (resolvedProvider != null && resolvedProvider.getId() != null) {
+            String providerDest = "/topic/providers/" + resolvedProvider.getId() + "/offers";
+            SyncEventPayload providerPayload = SyncEventPayload.of(
+                    SyncEventType.OFFER_ACCEPTED,
+                    booking.getId(),
+                    offer.getId(),
+                    booking.getStatus(),
+                    null,
+                    providerUser != null ? providerUser.getId() : null,
+                    "Đã chấp nhận yêu cầu cứu hộ, đang chờ khách chọn",
+                    IncomingOfferResponse.from(offer),
+                    "/api/providers/accepted-offers"
+            );
+            eventPublisher.publishEvent(new BookingSyncApplicationEvent(providerDest, providerPayload));
+        }
+    }
+
+    public void notifyOfferDeclined(Booking booking, BookingOffer offer, ProviderProfile provider, User providerUser) {
+        if (booking == null || offer == null) return;
+        String bookingDest = "/topic/bookings/" + booking.getId();
+        SyncEventPayload bookingPayload = SyncEventPayload.of(
+                SyncEventType.OFFER_DECLINED,
+                booking.getId(),
+                offer.getId(),
+                booking.getStatus(),
+                null,
+                providerUser != null ? providerUser.getId() : null,
+                "Thợ đã từ chối yêu cầu cứu hộ",
+                offer.getId(),
+                "/api/bookings/" + booking.getId()
+        );
+        eventPublisher.publishEvent(new BookingSyncApplicationEvent(bookingDest, bookingPayload));
+
+        ProviderProfile resolvedProvider = provider != null ? provider : offer.getProvider();
+        if (resolvedProvider != null && resolvedProvider.getId() != null) {
+            String providerDest = "/topic/providers/" + resolvedProvider.getId() + "/offers";
+            SyncEventPayload providerPayload = SyncEventPayload.of(
+                    SyncEventType.OFFER_DECLINED,
+                    booking.getId(),
+                    offer.getId(),
+                    booking.getStatus(),
+                    null,
+                    providerUser != null ? providerUser.getId() : null,
+                    "Đã từ chối yêu cầu cứu hộ",
+                    offer.getId(),
+                    "/api/providers/incoming-offers"
+            );
+            eventPublisher.publishEvent(new BookingSyncApplicationEvent(providerDest, providerPayload));
+        }
     }
 
     public void notifyOfferAccepted(Booking booking, BookingOffer offer, User providerUser) {

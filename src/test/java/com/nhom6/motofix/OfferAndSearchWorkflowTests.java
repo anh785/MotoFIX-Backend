@@ -511,7 +511,7 @@ class OfferAndSearchWorkflowTests {
     }
 
     @Test
-    @DisplayName("BE04-09: Thợ xem danh sách incoming offers (gồm cả PENDING còn hạn và ACCEPTED chờ khách chọn)")
+    @DisplayName("BE04-09: Tách 2 API: incoming-offers chỉ trả PENDING còn hạn, accepted-offers trả ACCEPTED chờ khách chọn")
     void testGetIncomingOffers_IncludesPendingAndAccepted() throws Exception {
         Booking b1 = createSearchingBooking(customer1, 10.7769, 106.7009);
         BookingOffer o1 = new BookingOffer();
@@ -537,7 +537,14 @@ class OfferAndSearchWorkflowTests {
         mockMvc.perform(get("/api/providers/incoming-offers")
                         .header("Authorization", "Bearer " + provider1Token))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$", hasSize(2)));
+                .andExpect(jsonPath("$", hasSize(1)))
+                .andExpect(jsonPath("$[0].status").value("PENDING"));
+
+        mockMvc.perform(get("/api/providers/accepted-offers")
+                        .header("Authorization", "Bearer " + provider1Token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$", hasSize(1)))
+                .andExpect(jsonPath("$[0].status").value("ACCEPTED"));
     }
 
     @Test

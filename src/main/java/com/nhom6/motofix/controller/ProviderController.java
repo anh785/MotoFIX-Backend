@@ -104,6 +104,15 @@ public class ProviderController {
                 .body(providerService.getIncomingOffers(user));
     }
 
+    @GetMapping("/accepted-offers")
+    public ResponseEntity<List<IncomingOfferResponse>> getAcceptedOffers(
+            @AuthenticationPrincipal User user
+    ) {
+        return ResponseEntity
+                .status(HttpStatus.OK)
+                .body(providerService.getAcceptedOffers(user));
+    }
+
     @GetMapping("/incoming-offers/{offerId}")
     public ResponseEntity<IncomingOfferResponse> getOfferDetails(
             @PathVariable UUID offerId,
