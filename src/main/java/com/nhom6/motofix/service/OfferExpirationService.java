@@ -31,7 +31,7 @@ public class OfferExpirationService {
         if (bookingId == null || bookingRepository.findByIdWithLock(bookingId).isEmpty()) return false;
         if (offerRepository.expirePendingIfDue(offerId, LocalDateTime.now(clock)) == 0) return false;
         webSocketSyncService.notifyOfferExpired(providerId, offerId, bookingId);
-        webSocketSyncService.notifyOfferExpiredForBooking(bookingId, offerId, providerId);
+        webSocketSyncService.notifyPendingOfferExpiredForBooking(bookingId, offerId, providerId);
         return true;
     }
 }

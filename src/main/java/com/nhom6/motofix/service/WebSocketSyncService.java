@@ -4,6 +4,7 @@ import com.nhom6.motofix.dto.respond.BookingOfferSummaryResponse;
 import com.nhom6.motofix.dto.respond.IncomingOfferResponse;
 import com.nhom6.motofix.dto.respond.OfferExpiredData;
 import com.nhom6.motofix.dto.respond.SearchRoundResponse;
+import com.nhom6.motofix.dto.respond.SearchAvailabilityResponse;
 import com.nhom6.motofix.dto.respond.SyncEventPayload;
 import com.nhom6.motofix.entity.Booking;
 import com.nhom6.motofix.entity.BookingOffer;
@@ -26,7 +27,6 @@ public class WebSocketSyncService {
     private final ApplicationEventPublisher eventPublisher;
     private final BookingSearchPolicy searchPolicy;
     private final com.nhom6.motofix.repository.BookingRepository bookingRepository;
-    private final com.nhom6.motofix.repository.BookingOfferRepository offerRepository;
 
     public void notifyOfferRefreshed(UUID providerId, IncomingOfferResponse offer) {
         if (providerId == null || offer == null) return;
@@ -37,14 +37,15 @@ public class WebSocketSyncService {
                         "Thời hạn phản hồi offer đã được cập nhật", offer, "/api/providers/incoming-offers")));
     }
 
-    private void notifySearchAvailability(Booking booking) {
+    private void notifySearchAvailability(Booking booking, boolean canSearchAgain) {
         if (booking.getStatus() != com.nhom6.motofix.enums.BookingStatus.SEARCHING) return;
-        int round = searchPolicy.round(booking);
-        double radius = searchPolicy.radiusKm(booking);
-        notifySearchRoundUpdated(booking, new SearchRoundResponse(round, radius, 0,
-                (int) offerRepository.countDistinctProvidersByBookingId(booking.getId()),
-                "Điều kiện tìm kiếm đã được cập nhật", round, radius, booking.getLastSearchAt(),
-                searchPolicy.nextSearchAvailableAt(booking), searchPolicy.canSearchAgain(booking)), null);
+        SearchAvailabilityResponse data = new SearchAvailabilityResponse(searchPolicy.round(booking),
+                searchPolicy.radiusKm(booking), booking.getLastSearchAt(),
+                searchPolicy.nextSearchAvailableAt(booking), canSearchAgain);
+        eventPublisher.publishEvent(new BookingSyncApplicationEvent("/topic/bookings/" + booking.getId(),
+                SyncEventPayload.of(SyncEventType.SEARCH_ROUND_UPDATED, booking.getId(), booking.getStatus(),
+                        null, null, "Điều kiện tìm kiếm đã được cập nhật", data,
+                        "/api/bookings/" + booking.getId())));
     }
 
     /**
@@ -110,7 +111,9 @@ public class WebSocketSyncService {
             );
             eventPublisher.publishEvent(new BookingSyncApplicationEvent(providerDest, providerPayload));
         }
-        notifySearchAvailability(booking);
+        // The newly ACCEPTED offer blocks expansion. No count or location query
+        // is needed, and availability updates must not overwrite dispatch totals.
+        notifySearchAvailability(booking, false);
     }
 
     public void notifyOfferDeclined(Booking booking, BookingOffer offer, ProviderProfile provider, User providerUser) {
@@ -197,6 +200,14 @@ public class WebSocketSyncService {
      * Destination: /topic/bookings/{bookingId}
      */
     public void notifyOfferExpiredForBooking(UUID bookingId, UUID offerId, UUID providerId) {
+        notifyPendingOfferExpiredForBooking(bookingId, offerId, providerId);
+        if (bookingId != null && offerId != null) {
+            bookingRepository.findById(bookingId).ifPresent(booking ->
+                    notifySearchAvailability(booking, searchPolicy.canSearchAgain(booking)));
+        }
+    }
+
+    public void notifyPendingOfferExpiredForBooking(UUID bookingId, UUID offerId, UUID providerId) {
         if (bookingId == null || offerId == null) return;
         String dest = "/topic/bookings/" + bookingId;
         SyncEventPayload payload = SyncEventPayload.of(
@@ -211,7 +222,6 @@ public class WebSocketSyncService {
                 "/api/bookings/" + bookingId + "/offers"
         );
         eventPublisher.publishEvent(new BookingSyncApplicationEvent(dest, payload));
-        bookingRepository.findById(bookingId).ifPresent(this::notifySearchAvailability);
     }
 
     public void notifyOfferExpiredForBooking(UUID bookingId, UUID offerId) {

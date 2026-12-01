@@ -251,7 +251,7 @@ class BookingSearchTask2Tests {
         assertTrue(bookings.getBookingById(b.getId(), c).canSearchAgain());
         assertFalse(events(b.getId(), SyncEventType.OFFER_EXPIRED).isEmpty());
         var updated = events(b.getId(), SyncEventType.SEARCH_ROUND_UPDATED);
-        assertTrue(((SearchRoundResponse) updated.get(updated.size() - 1).payload().data()).canSearchAgain());
+        assertTrue(((SearchAvailabilityResponse) updated.get(updated.size() - 1).payload().data()).canSearchAgain());
         assertEquals(2, expand(b, c).searchRound());
     }
 
@@ -263,7 +263,7 @@ class BookingSearchTask2Tests {
         assertTrue(bookings.getBookingById(b.getId(), c).canSearchAgain());
         offers.accept(pending.getId(), new AcceptOfferRequest(BigDecimal.ONE, BigDecimal.TEN, 5, null), p1.getUser());
         var updates = events(b.getId(), SyncEventType.SEARCH_ROUND_UPDATED);
-        assertFalse(((SearchRoundResponse) updates.get(updates.size() - 1).payload().data()).canSearchAgain());
+        assertFalse(((SearchAvailabilityResponse) updates.get(updates.size() - 1).payload().data()).canSearchAgain());
         offer(b, p2, OfferStatus.ACCEPTED, false);
         providers.updateActiveStatus(p1.getUser(), new ProviderActiveRequest(false));
         assertThrows(ConflictException.class, () -> expand(b, c));

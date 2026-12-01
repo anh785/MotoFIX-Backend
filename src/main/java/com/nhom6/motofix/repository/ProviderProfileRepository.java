@@ -36,10 +36,6 @@ public interface ProviderProfileRepository extends JpaRepository<ProviderProfile
     @Query("SELECT p FROM ProviderProfile p WHERE p.id = :id")
     Optional<ProviderProfile> findByIdWithLock(@Param("id") UUID id);
 
-    @Lock(LockModeType.PESSIMISTIC_WRITE)
-    @Query("SELECT p FROM ProviderProfile p WHERE p.id IN :ids ORDER BY p.id ASC")
-    List<ProviderProfile> findAllByIdInWithLock(@Param("ids") List<UUID> ids);
-
     @Query("SELECT p FROM ProviderProfile p LEFT JOIN FETCH p.user WHERE p.id = :id")
     Optional<ProviderProfile> findByIdWithUser(@Param("id") UUID id);
 
@@ -119,8 +115,8 @@ public interface ProviderProfileRepository extends JpaRepository<ProviderProfile
                 AND bo.expires_at > :now
                 AND b.status = 'SEARCHING'
           ) < 10)
-        ORDER BY "distanceM"
-        LIMIT :limit
+        ORDER BY p.id
+        FOR UPDATE OF p
         """, nativeQuery = true)
     List<NearbyProviderView> findNearbyEligibleProviders(
             @Param("lat") double lat,
@@ -128,6 +124,29 @@ public interface ProviderProfileRepository extends JpaRepository<ProviderProfile
             @Param("radiusM") double radiusM,
             @Param("bookingId") UUID bookingId,
             @Param("customerId") UUID customerId,
-            @Param("limit") int limit,
             @Param("now") java.time.LocalDateTime now);
+
+    // Fresh snapshot after the spatial query has acquired every provider lock.
+    // Recheck account/availability changes made by transactions we waited for,
+    // without scanning locations again or loading eager User/Role relationships.
+    @Query(value = """
+        SELECT p.id FROM provider_profile p JOIN users u ON u.id = p.user_id
+        WHERE p.id IN :providerIds
+          AND p.is_active = TRUE AND p.approval_status = 'APPROVED'
+          AND u.status = 'active'
+          AND (u.current_role IS NULL OR u.current_role = 'PROVIDER')
+          AND p.user_id <> :customerId
+          AND NOT EXISTS (
+              SELECT 1 FROM bookings b WHERE b.provider_id = p.id
+                AND b.status IN ('SELECTED_PROVIDER', 'PROVIDER_SELECTED', 'PROVIDER_EN_ROUTE', 'INSPECTING',
+                    'AWAITING_QUOTE_APPROVAL', 'IN_PROGRESS', 'WAITING_PAYMENT')
+          )
+          AND NOT EXISTS (
+              SELECT 1 FROM bookings b WHERE b.customer_id = p.user_id
+                AND b.status IN ('SEARCHING', 'SELECTED_PROVIDER', 'PROVIDER_SELECTED', 'PROVIDER_EN_ROUTE',
+                    'INSPECTING', 'AWAITING_QUOTE_APPROVAL', 'IN_PROGRESS', 'WAITING_PAYMENT')
+          )
+        """, nativeQuery = true)
+    List<UUID> findStillEligibleProviderIds(@Param("providerIds") List<UUID> providerIds,
+                                          @Param("customerId") UUID customerId);
 }

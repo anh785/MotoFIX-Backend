@@ -31,7 +31,6 @@ import java.util.UUID;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyDouble;
-import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -110,7 +109,7 @@ class OfferServiceUnitTests {
 
         // Xác nhận không chạy lại hàm quét vị trí, không đếm và không truy vấn lại toàn bộ danh sách offer
         verify(providerProfileRepository, never()).findNearbyEligibleProviders(
-                anyDouble(), anyDouble(), anyDouble(), any(), any(), anyInt(), any());
+                anyDouble(), anyDouble(), anyDouble(), any(), any(), any());
         verify(offerRepository, never()).countDistinctProvidersByBookingId(any());
         verify(offerRepository, never()).findByBookingIdAndStatusWithProvider(any(), any());
         verify(offerRepository, never()).findByBookingId(any());
