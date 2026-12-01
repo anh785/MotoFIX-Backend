@@ -287,7 +287,7 @@ public class ProviderService {
     @Transactional(readOnly = true)
     public List<IncomingOfferResponse> getIncomingOffers(User user) {
         UUID providerId = providerProfileRepository.findIdByUserId(user.getId())
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Provider profile not found"));
+                .orElseThrow(() -> new ResourceNotFoundException("Provider profile not found"));
 
         LocalDateTime now = LocalDateTime.now(clock);
 
@@ -301,7 +301,7 @@ public class ProviderService {
     @Transactional(readOnly = true)
     public List<IncomingOfferResponse> getAcceptedOffers(User user) {
         UUID providerId = providerProfileRepository.findIdByUserId(user.getId())
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Provider profile not found"));
+                .orElseThrow(() -> new ResourceNotFoundException("Provider profile not found"));
 
         // Chỉ trả về offer ACCEPTED trên booking vẫn đang SEARCHING (không áp dụng expiresAt của PENDING)
         return bookingOfferRepository.findAcceptedOffersForProvider(providerId, BookingStatus.SEARCHING)
@@ -313,11 +313,20 @@ public class ProviderService {
     @Transactional(readOnly = true)
     public IncomingOfferResponse getOfferDetails(UUID offerId, User user) {
         UUID providerId = providerProfileRepository.findIdByUserId(user.getId())
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Provider profile not found"));
+                .orElseThrow(() -> new ResourceNotFoundException("Provider profile not found"));
 
-        BookingOffer offer = bookingOfferRepository.findByIdAndProvider_Id(offerId, providerId)
+        BookingOffer offer = bookingOfferRepository.findPendingDetailsForProvider(offerId, providerId, LocalDateTime.now(clock))
                 .orElseThrow(() -> new ResourceNotFoundException("Offer not exists: " + offerId));
 
+        return toResponse(offer);
+    }
+
+    @Transactional(readOnly = true)
+    public IncomingOfferResponse getAcceptedOfferDetails(UUID offerId, User user) {
+        UUID providerId = providerProfileRepository.findIdByUserId(user.getId())
+                .orElseThrow(() -> new ResourceNotFoundException("Provider profile not found"));
+        BookingOffer offer = bookingOfferRepository.findAcceptedDetailsForProvider(offerId, providerId)
+                .orElseThrow(() -> new ResourceNotFoundException("Offer not exists: " + offerId));
         return toResponse(offer);
     }
 

@@ -21,6 +21,28 @@ public interface BookingOfferRepository extends JpaRepository<BookingOffer, UUID
 
     Optional<BookingOffer> findByIdAndProvider_Id(UUID id, UUID providerId);
 
+    @Query("""
+        SELECT o FROM BookingOffer o
+        JOIN FETCH o.booking b LEFT JOIN FETCH b.media
+        WHERE o.id = :id AND o.provider.id = :providerId
+          AND o.status = com.nhom6.motofix.enums.OfferStatus.ACCEPTED
+          AND b.status = com.nhom6.motofix.enums.BookingStatus.SEARCHING
+          AND b.provider IS NULL
+        """)
+    Optional<BookingOffer> findAcceptedDetailsForProvider(@Param("id") UUID id, @Param("providerId") UUID providerId);
+
+    @Query("""
+        SELECT o FROM BookingOffer o
+        JOIN FETCH o.booking b LEFT JOIN FETCH b.media
+        WHERE o.id = :id AND o.provider.id = :providerId
+          AND o.status = com.nhom6.motofix.enums.OfferStatus.PENDING
+          AND o.expiresAt > :now
+          AND b.status = com.nhom6.motofix.enums.BookingStatus.SEARCHING
+          AND b.provider IS NULL
+        """)
+    Optional<BookingOffer> findPendingDetailsForProvider(@Param("id") UUID id, @Param("providerId") UUID providerId,
+                                                       @Param("now") LocalDateTime now);
+
     @Query("SELECT o.booking.id FROM BookingOffer o WHERE o.id = :id AND o.provider.id = :providerId")
     Optional<UUID> findBookingIdForProviderOffer(@Param("id") UUID id, @Param("providerId") UUID providerId);
 
@@ -152,6 +174,7 @@ public interface BookingOfferRepository extends JpaRepository<BookingOffer, UUID
           AND b.status = :searchingStatus
           AND o.status = com.nhom6.motofix.enums.OfferStatus.PENDING
           AND o.expiresAt > :now
+          AND b.provider IS NULL
         ORDER BY o.createdAt DESC
         """)
     List<BookingOffer> findPendingIncomingOffersForProvider(
@@ -166,6 +189,7 @@ public interface BookingOfferRepository extends JpaRepository<BookingOffer, UUID
         WHERE o.provider.id = :providerId
           AND b.status = :searchingStatus
           AND o.status = com.nhom6.motofix.enums.OfferStatus.ACCEPTED
+          AND b.provider IS NULL
         ORDER BY o.createdAt DESC
         """)
     List<BookingOffer> findAcceptedOffersForProvider(

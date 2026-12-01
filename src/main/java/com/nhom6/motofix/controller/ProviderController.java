@@ -96,6 +96,7 @@ public class ProviderController {
     }
 
     @GetMapping("/incoming-offers")
+    @PreAuthorize("hasRole('PROVIDER')")
     public ResponseEntity<List<IncomingOfferResponse>> getIncomingOffers(
             @AuthenticationPrincipal User user
     ) {
@@ -105,6 +106,7 @@ public class ProviderController {
     }
 
     @GetMapping("/accepted-offers")
+    @PreAuthorize("hasRole('PROVIDER')")
     public ResponseEntity<List<IncomingOfferResponse>> getAcceptedOffers(
             @AuthenticationPrincipal User user
     ) {
@@ -114,11 +116,19 @@ public class ProviderController {
     }
 
     @GetMapping("/incoming-offers/{offerId}")
+    @PreAuthorize("hasRole('PROVIDER')")
     public ResponseEntity<IncomingOfferResponse> getOfferDetails(
             @PathVariable UUID offerId,
             @AuthenticationPrincipal User user
     ) {
         return ResponseEntity.ok(providerService.getOfferDetails(offerId, user));
+    }
+
+    @GetMapping("/accepted-offers/{offerId}")
+    @PreAuthorize("hasRole('PROVIDER')")
+    public ResponseEntity<IncomingOfferResponse> getAcceptedOfferDetails(
+            @PathVariable UUID offerId, @AuthenticationPrincipal User user) {
+        return ResponseEntity.ok(providerService.getAcceptedOfferDetails(offerId, user));
     }
 
     @GetMapping("/{providerId}/reviews")
