@@ -485,6 +485,8 @@ public class BE06PaymentRevenueAndReviewWorkflowTests {
     void testBookingDetails_ContainsAllPaymentAndReviewFields() {
         booking.setStatus(BookingStatus.COMPLETED);
         LocalDateTime compTime = LocalDateTime.of(2026, 11, 22, 10, 0, 0);
+        // Keep the fixture's review inside its 168-hour window on any execution date.
+        reviewService.setClock(Clock.fixed(compTime.plusHours(1).atZone(zoneId).toInstant(), zoneId));
         booking.setCompletedAt(compTime);
         booking = bookingRepository.saveAndFlush(booking);
 

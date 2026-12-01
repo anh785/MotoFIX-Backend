@@ -55,9 +55,7 @@ public class BookingService {
     private final BookingOfferRepository bookingOfferRepository;
     private final RepairQuoteRepository quoteRepository;
     private final WebSocketSyncService webSocketSyncService;
-
-    @Value("${booking.offer-radius-m}")
-    private Double searchRadiusM;
+    private final BookingSearchPolicy searchPolicy;
 
     @Value("${booking.offer-max-providers}")
     private Integer maxProviders;
@@ -143,15 +141,17 @@ public class BookingService {
             });
         }
 
+        LocalDateTime now = LocalDateTime.now(clock);
+        booking.setSearchRound(1);
+        booking.setLastSearchAt(now);
         var saved = bookingRepository.save(booking);
 
         // 5. Tìm top N provider đủ điều kiện gần nhất và phát offer trong cùng giao dịch
-        LocalDateTime now = LocalDateTime.now(clock);
         List<NearbyProviderView> providers = providerProfileRepository.findNearbyEligibleProviders(
-                request.latitude(), request.longitude(), searchRadiusM, saved.getId(), userId, maxProviders, now);
+                request.latitude(), request.longitude(), searchPolicy.radiusKm(1) * 1000.0,
+                saved.getId(), userId, maxProviders, now);
 
-        LocalDateTime expiresAt = now.plus(offerTtl);
-        List<BookingOffer> savedOffers = dispatchOffersToEligibleProviders(saved, providers, now, expiresAt);
+        List<BookingOffer> savedOffers = dispatchOffersToEligibleProviders(saved, providers);
         webSocketSyncService.notifyBookingStatusChanged(saved, SyncEventType.BOOKING_STATUS_CHANGED, user, "Đang tìm kiếm thợ cứu hộ gần bạn", null);
 
         Booking responseBooking = bookingRepository.findByIdWithDetails(saved.getId()).orElse(saved);
@@ -249,7 +249,12 @@ public class BookingService {
             throw new BadRequestException("Booking is no longer in SEARCHING status or a provider has already been selected");
         }
 
-        BookingOffer offer = bookingOfferRepository.findById(offerId)
+        UUID providerId = bookingOfferRepository.findProviderIdForOffer(offerId)
+                .orElseThrow(() -> new ResourceNotFoundException("Offer not found: " + offerId));
+        // Read the offer only after the provider lock: another selection may have expired it.
+        ProviderProfile provider = providerProfileRepository.findByIdWithLock(providerId)
+                .orElseThrow(() -> new ResourceNotFoundException("Provider not found: " + providerId));
+        BookingOffer offer = bookingOfferRepository.findByIdAndProvider_IdWithLock(offerId, providerId)
                 .orElseThrow(() -> new ResourceNotFoundException("Offer not found: " + offerId));
 
         if (!offer.getBooking().getId().equals(bookingId)) {
@@ -264,16 +269,18 @@ public class BookingService {
             throw new BadRequestException("Only ACCEPTED offers can be selected");
         }
 
-        // 2. Khóa bi quan ProviderProfile để tuần tự hóa việc chọn thợ giữa các khách hàng khác nhau
-        UUID providerId = offer.getProvider().getId();
-        ProviderProfile provider = providerProfileRepository.findByIdWithLock(providerId)
-                .orElseThrow(() -> new ResourceNotFoundException("Provider not found: " + providerId));
-
         // 3. Kiểm tra tính khả dụng của thợ tại thời điểm chọn
         if (!provider.isActive()) {
             offer.setStatus(OfferStatus.EXPIRED);
             bookingOfferRepository.save(offer);
             throw new ConflictException("Thợ đã tắt nhận việc hoặc đã đăng xuất, vui lòng chọn thợ khác");
+        }
+
+        if (provider.getApprovalStatus() != com.nhom6.motofix.enums.ApprovalStatus.APPROVED
+                || provider.getUser() == null || !"active".equals(provider.getUser().getStatus())
+                || (provider.getUser().getCurrentRole() != null
+                && !"PROVIDER".equals(provider.getUser().getCurrentRole()))) {
+            throw new ConflictException("Thợ không còn đủ điều kiện nhận yêu cầu, vui lòng chọn thợ khác");
         }
 
         boolean isBusy = bookingRepository.hasActiveBookings(providerId, UserService.ACTIVE_PROVIDER_STATUSES);
@@ -333,7 +340,7 @@ public class BookingService {
     }
 
     /**
-     * API kích hoạt vòng tìm lại mở rộng bán kính (5 km -> 10 km -> 15 km).
+     * Customer-triggered search: 3 km -> 6 km -> 10 km.
      * POST /api/bookings/{id}/search-rounds
      */
     @Transactional
@@ -358,37 +365,32 @@ public class BookingService {
         }
 
         if (currentRound >= 3) {
-            throw new BadRequestException("Đã đạt giới hạn quét tối đa 15 km, không thể mở rộng thêm");
+            throw new BadRequestException("Đã đạt giới hạn quét tối đa 10 km, không thể mở rộng thêm");
         }
 
-        // 2. Kiểm tra nếu còn offer PENDING chưa tới hạn
-        LocalDateTime now = LocalDateTime.now();
-        boolean hasPending = bookingOfferRepository.hasActivePendingOffers(bookingId, now);
-        if (hasPending) {
-            throw new ConflictException("Vẫn còn thợ đang trong thời gian phản hồi, vui lòng chờ hết hạn");
+        // The wait starts with the round, even if no offers were dispatched.
+        LocalDateTime now = LocalDateTime.now(clock);
+        LocalDateTime nextSearchAt = searchPolicy.nextSearchAvailableAt(booking);
+        if (nextSearchAt == null || now.isBefore(nextSearchAt)) {
+            throw new ConflictException("Chưa đủ thời gian chờ mở rộng bán kính");
         }
 
         // 3. Kiểm tra nếu còn offer ACCEPTED có thợ vẫn còn khả dụng
-        List<BookingOffer> acceptedOffers = bookingOfferRepository.findAcceptedOffersWithProvider(bookingId);
-        boolean hasSelectableAccepted = acceptedOffers.stream().anyMatch(o -> {
-            ProviderProfile p = o.getProvider();
-            if (p == null || !p.isActive()) return false;
-            return !bookingRepository.hasActiveBookings(p.getId(), UserService.ACTIVE_PROVIDER_STATUSES);
-        });
-        if (hasSelectableAccepted) {
+        if (searchPolicy.hasSelectableAccepted(booking)) {
             throw new ConflictException("Đang có thợ đồng ý nhận yêu cầu, bạn có thể chọn thợ này");
         }
 
-        // 4. Xác định bán kính cho lượt mới (vòng 2: 10 km, vòng 3: 15 km)
+        // 4. Never search beyond round 3 / 10 km.
         int nextRound = currentRound + 1;
-        double radiusM = nextRound == 2 ? 10000.0 : 15000.0;
-        double radiusKm = radiusM / 1000.0;
+        double radiusKm = searchPolicy.radiusKm(nextRound);
+        double radiusM = radiusKm * 1000.0;
 
         // Ghi nhận lượt mới vào database kể cả khi tìm thấy 0 thợ
         booking.setSearchRound(nextRound);
+        booking.setLastSearchAt(now);
         bookingRepository.save(booking);
 
-        // 5. Quét tìm thợ đủ điều kiện (loại trừ thợ DECLINED, loại trừ thợ đã có PENDING/ACCEPTED trên đơn)
+        // 5. Search the entire new radius, including providers invited before.
         LocalDateTime dispatchNow = LocalDateTime.now(clock);
         List<NearbyProviderView> eligible = providerProfileRepository.findNearbyEligibleProviders(
                 booking.getLatitude(),
@@ -400,8 +402,7 @@ public class BookingService {
                 dispatchNow
         );
 
-        LocalDateTime expiresAt = dispatchNow.plus(offerTtl);
-        List<BookingOffer> newOffers = dispatchOffersToEligibleProviders(booking, eligible, dispatchNow, expiresAt);
+        List<BookingOffer> newOffers = dispatchOffersToEligibleProviders(booking, eligible);
 
         int totalProviders = (int) bookingOfferRepository.countDistinctProvidersByBookingId(bookingId);
 
@@ -412,7 +413,9 @@ public class BookingService {
         log.info("Triggered search round {} (radius {}m) for booking {}: dispatched {} offers, totalProviders={}",
                 nextRound, radiusM, bookingId, newOffers.size(), totalProviders);
 
-        SearchRoundResponse response = new SearchRoundResponse(nextRound, radiusKm, newOffers.size(), totalProviders, message);
+        SearchRoundResponse response = new SearchRoundResponse(nextRound, radiusKm, newOffers.size(), totalProviders,
+                message, nextRound, radiusKm, booking.getLastSearchAt(), searchPolicy.nextSearchAvailableAt(booking),
+                searchPolicy.canSearchAgain(booking));
         webSocketSyncService.notifySearchRoundUpdated(booking, response, user);
 
         return response;
@@ -706,9 +709,7 @@ public class BookingService {
      */
     private List<BookingOffer> dispatchOffersToEligibleProviders(
             Booking booking,
-            List<NearbyProviderView> candidates,
-            LocalDateTime now,
-            LocalDateTime expiresAt
+            List<NearbyProviderView> candidates
     ) {
         if (candidates == null || candidates.isEmpty()) {
             return List.of();
@@ -724,16 +725,50 @@ public class BookingService {
         java.util.Map<UUID, ProviderProfile> lockedMap = lockedProviders.stream()
                 .collect(java.util.stream.Collectors.toMap(ProviderProfile::getId, p -> p));
 
+        LocalDateTime now = LocalDateTime.now(clock);
+        LocalDateTime expiresAt = now.plus(offerTtl);
+        // Eligibility may have changed while waiting for the provider locks.
+        Set<UUID> eligibleIds = providerProfileRepository.findNearbyEligibleProviders(
+                        booking.getLatitude(), booking.getLongitude(), searchPolicy.radiusKm(booking) * 1000.0,
+                        booking.getId(), booking.getCustomer().getId(), maxProviders, now).stream()
+                .map(NearbyProviderView::getId).collect(java.util.stream.Collectors.toSet());
+        java.util.Map<UUID, List<BookingOffer>> history = bookingOfferRepository
+                .findHistoryWithLock(booking.getId(), sortedProviderIds).stream()
+                .collect(java.util.stream.Collectors.groupingBy(o -> o.getProvider().getId()));
+
         java.util.Map<UUID, Long> pendingCountMap = new java.util.HashMap<>();
         for (Object[] row : bookingOfferRepository.countActivePendingOffersByProviderIds(sortedProviderIds, now)) {
             pendingCountMap.put((UUID) row[0], (Long) row[1]);
         }
 
         List<BookingOffer> offersToSave = new java.util.ArrayList<>();
+        List<BookingOffer> refreshedOffers = new java.util.ArrayList<>();
+        Set<UUID> dispatched = new java.util.HashSet<>();
         for (NearbyProviderView candidate : candidates) {
             ProviderProfile provider = lockedMap.get(candidate.getId());
-            if (provider == null || !provider.isActive()) {
+            if (provider == null || !eligibleIds.contains(candidate.getId()) || !dispatched.add(candidate.getId())) {
                 continue;
+            }
+            List<BookingOffer> previous = history.getOrDefault(candidate.getId(), List.of());
+            if (previous.stream().anyMatch(o -> o.getStatus() == OfferStatus.DECLINED
+                    || o.getStatus() == OfferStatus.ACCEPTED)) {
+                continue;
+            }
+            BookingOffer livePending = null;
+            for (BookingOffer old : previous) {
+                if (old.getStatus() != OfferStatus.PENDING) continue;
+                if (old.getExpiresAt().isAfter(now)) {
+                    livePending = old;
+                } else {
+                    old.setStatus(OfferStatus.EXPIRED);
+                    webSocketSyncService.notifyOfferExpired(provider.getId(), old.getId(), booking.getId());
+                    webSocketSyncService.notifyOfferExpiredForBooking(booking.getId(), old.getId(), provider.getId());
+                }
+            }
+            if (livePending != null) {
+                livePending.setExpiresAt(expiresAt);
+                refreshedOffers.add(livePending);
+                continue; // Reset does not consume another slot, including at 10 PENDING.
             }
             long currentPending = pendingCountMap.getOrDefault(candidate.getId(), 0L);
             if (currentPending >= 10) {
@@ -748,14 +783,15 @@ public class BookingService {
             offersToSave.add(offer);
         }
 
-        if (offersToSave.isEmpty()) {
-            return List.of();
-        }
-
-        List<BookingOffer> savedOffers = bookingOfferRepository.saveAll(offersToSave);
+        List<BookingOffer> savedOffers = offersToSave.isEmpty() ? List.of() : bookingOfferRepository.saveAll(offersToSave);
         for (BookingOffer o : savedOffers) {
             webSocketSyncService.notifyOfferNew(o.getProvider().getId(), IncomingOfferResponse.from(o));
         }
-        return savedOffers;
+        for (BookingOffer o : refreshedOffers) {
+            webSocketSyncService.notifyOfferRefreshed(o.getProvider().getId(), IncomingOfferResponse.from(o));
+        }
+        List<BookingOffer> result = new java.util.ArrayList<>(savedOffers);
+        result.addAll(refreshedOffers);
+        return result;
     }
 }

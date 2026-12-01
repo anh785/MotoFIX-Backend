@@ -33,6 +33,13 @@ public class OfferService {
     private final OfferMapper offerMapper;
     private final WebSocketSyncService webSocketSyncService;
 
+    private java.time.Clock clock = java.time.Clock.systemDefaultZone();
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setClock(java.time.Clock clock) {
+        this.clock = clock;
+    }
+
     @Transactional
     public OfferResultResponse reject(UUID offerId, DeclineOfferRequest request, User user) {
         BookingOffer offer = loadRespondableOffer(offerId, user);
@@ -81,8 +88,16 @@ public class OfferService {
             throw new org.springframework.security.access.AccessDeniedException("Tài khoản hiện đang ở vai trò khách hàng, không thể thực hiện thao tác của thợ");
         }
 
-        var provider = providerProfileRepository.findByUserId(user.getId())
+        UUID providerId = providerProfileRepository.findIdByUserId(user.getId())
                 .orElseThrow(() -> new ResourceNotFoundException("User not yet a provider"));
+
+        UUID bookingId = offerRepository.findBookingIdForProviderOffer(offerId, providerId)
+                .orElseThrow(() -> new ResourceNotFoundException("Offer not exists: " + offerId));
+        // Same order as search/select: booking -> provider -> offer.
+        bookingRepository.findByIdWithLock(bookingId)
+                .orElseThrow(() -> new ResourceNotFoundException("Booking not found"));
+        var provider = providerProfileRepository.findByIdWithLock(providerId)
+                .orElseThrow(() -> new ResourceNotFoundException("Provider not found"));
 
         if (provider.getApprovalStatus() != ApprovalStatus.APPROVED) {
             throw new BadRequestException("Hồ sơ thợ chưa được phê duyệt");
@@ -103,7 +118,7 @@ public class OfferService {
         if (offer.getStatus() != OfferStatus.PENDING) {
             throw new BadRequestException("Offer has already been responded to or has expired");
         }
-        if (!offer.getExpiresAt().isAfter(LocalDateTime.now())) {
+        if (!offer.getExpiresAt().isAfter(LocalDateTime.now(clock))) {
             throw new BadRequestException("Offer has expired");
         }
         if (offer.getBooking().getStatus() != BookingStatus.SEARCHING) {

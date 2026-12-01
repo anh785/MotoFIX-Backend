@@ -105,16 +105,20 @@ public interface ProviderProfileRepository extends JpaRepository<ProviderProfile
               SELECT 1 FROM booking_offers bo
               WHERE bo.booking_id = :bookingId
                 AND bo.provider_id = p.id
-                AND bo.status IN ('PENDING', 'ACCEPTED')
+                AND bo.status = 'ACCEPTED'
           )
-          AND (
+          AND (EXISTS (
+              SELECT 1 FROM booking_offers own_offer
+              WHERE own_offer.booking_id = :bookingId AND own_offer.provider_id = p.id
+                AND own_offer.status = 'PENDING' AND own_offer.expires_at > :now
+          ) OR (
               SELECT COUNT(*) FROM booking_offers bo
               JOIN bookings b ON b.id = bo.booking_id
               WHERE bo.provider_id = p.id
                 AND bo.status = 'PENDING'
                 AND bo.expires_at > :now
                 AND b.status = 'SEARCHING'
-          ) < 10
+          ) < 10)
         ORDER BY "distanceM"
         LIMIT :limit
         """, nativeQuery = true)

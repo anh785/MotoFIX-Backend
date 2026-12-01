@@ -773,6 +773,9 @@ class ProviderProfileWorkflowTests {
     @Test
     @DisplayName("BE02: Ca duyệt sau logout -> Sau duyệt vẫn offline, không nhận offer cho đến khi tự bật")
     void testApproveAfterLogout_StaysOffline_ReceivesOfferOnlyAfterTurningOnline() throws Exception {
+        // Avoid the shared seeded providers filling the nearest-100 result at Q1.
+        float fixtureLat = 18.42f;
+        float fixtureLng = 105.21f;
         // 1. Thợ nộp hồ sơ PENDING
         User applicant = new User();
         applicant.setFullName("Thợ Mới Nộp");
@@ -788,8 +791,8 @@ class ProviderProfileWorkflowTests {
                 "https://supabase.co/id_new.jpg",
                 null,
                 "123 Lê Lợi, Quận 1, TP.HCM",
-                10.7769f,
-                106.7009f,
+                fixtureLat,
+                fixtureLng,
                 5.0f
         );
 
@@ -822,7 +825,7 @@ class ProviderProfileWorkflowTests {
         assertFalse(approvedProfile.isActive(), "Sau duyệt admin, hồ sơ thợ phải giữ offline");
 
         // 4. Khách tạo booking quanh cơ sở thợ -> thợ KHÔNG nhận được offer vì đang offline
-        List<NearbyProviderView> nearbyBeforeOnline = providerProfileRepository.findNearby(10.7769, 106.7009, 5000, 100);
+        List<NearbyProviderView> nearbyBeforeOnline = providerProfileRepository.findNearby(fixtureLat, fixtureLng, 3000, 100);
         boolean containsTho = nearbyBeforeOnline.stream().anyMatch(n -> n.getId().equals(profile.getId()));
         assertFalse(containsTho, "Thợ chưa bật online không được quét trúng");
 
@@ -839,7 +842,7 @@ class ProviderProfileWorkflowTests {
                 .andExpect(jsonPath("$.isActive").value(true));
 
         // 6. Quét lại -> thợ đã online được tìm thấy
-        List<NearbyProviderView> nearbyAfterOnline = providerProfileRepository.findNearby(10.7769, 106.7009, 5000, 100);
+        List<NearbyProviderView> nearbyAfterOnline = providerProfileRepository.findNearby(fixtureLat, fixtureLng, 3000, 100);
         boolean containsThoAfter = nearbyAfterOnline.stream().anyMatch(n -> n.getId().equals(profile.getId()));
         assertTrue(containsThoAfter, "Thợ sau khi tự bật online phải được quét trúng");
     }

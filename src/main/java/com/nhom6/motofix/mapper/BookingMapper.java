@@ -13,7 +13,10 @@ import java.math.BigDecimal;
 import java.util.Objects;
 
 @Mapper(componentModel = "spring")
-public interface BookingMapper {
+public abstract class BookingMapper {
+
+    @org.springframework.beans.factory.annotation.Autowired
+    protected com.nhom6.motofix.service.BookingSearchPolicy searchPolicy;
 
     @Mapping(target = "id", ignore = true)
     @Mapping(target = "customer", ignore = true)
@@ -26,9 +29,10 @@ public interface BookingMapper {
     @Mapping(target = "media", ignore = true)
     @Mapping(target = "paymentMethod", ignore = true)
     @Mapping(target = "searchRound", ignore = true)
+    @Mapping(target = "lastSearchAt", ignore = true)
     @Mapping(target = "completedAt", ignore = true)
     @Mapping(target = "review", ignore = true)
-    Booking toBooking(CreateBookingRequest request);
+    public abstract Booking toBooking(CreateBookingRequest request);
 
     @Mapping(target = "customerId", source = "customer.id")
     @Mapping(target = "providerId", source = "provider.id")
@@ -37,9 +41,13 @@ public interface BookingMapper {
     @Mapping(target = "isReviewed", expression = "java(booking.getReview() != null)")
     @Mapping(target = "totalAmount", expression = "java(extractAcceptedTotalAmount(booking))")
     @Mapping(target = "totalProviders", ignore = true)
-    BookingResponse toBookingResponse(Booking booking);
+    @Mapping(target = "searchRound", expression = "java(searchPolicy.round(booking))")
+    @Mapping(target = "searchRadiusKm", expression = "java(searchPolicy.radiusKm(booking))")
+    @Mapping(target = "nextSearchAvailableAt", expression = "java(searchPolicy.nextSearchAvailableAt(booking))")
+    @Mapping(target = "canSearchAgain", expression = "java(searchPolicy.canSearchAgain(booking))")
+    public abstract BookingResponse toBookingResponse(Booking booking);
 
-    default BookingResponse toBookingResponse(Booking booking, Integer totalProviders) {
+    public BookingResponse toBookingResponse(Booking booking, Integer totalProviders) {
         BookingResponse base = toBookingResponse(booking);
         if (base == null) {
             return null;
@@ -65,11 +73,15 @@ public interface BookingMapper {
                 base.paymentMethod(),
                 base.totalAmount(),
                 base.searchRound(),
-                totalProviders
+                totalProviders,
+                base.searchRadiusKm(),
+                base.lastSearchAt(),
+                base.nextSearchAvailableAt(),
+                base.canSearchAgain()
         );
     }
 
-    default java.time.LocalDateTime extractReviewDeadline(Booking booking) {
+    public java.time.LocalDateTime extractReviewDeadline(Booking booking) {
         if (booking == null) {
             return null;
         }
@@ -80,7 +92,7 @@ public interface BookingMapper {
         return completedAt != null ? completedAt.plusHours(168) : null;
     }
 
-    default BigDecimal extractAcceptedTotalAmount(Booking booking) {
+    public BigDecimal extractAcceptedTotalAmount(Booking booking) {
         if (booking == null || booking.getQuotes() == null) {
             return null;
         }
@@ -93,5 +105,5 @@ public interface BookingMapper {
                 .orElse(null);
     }
 
-    UploadMediaResponse toUploadMediaResponse(BookingMedia media);
+    public abstract UploadMediaResponse toUploadMediaResponse(BookingMedia media);
 }

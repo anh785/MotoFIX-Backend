@@ -21,6 +21,15 @@ public interface BookingOfferRepository extends JpaRepository<BookingOffer, UUID
 
     Optional<BookingOffer> findByIdAndProvider_Id(UUID id, UUID providerId);
 
+    @Query("SELECT o.booking.id FROM BookingOffer o WHERE o.id = :id AND o.provider.id = :providerId")
+    Optional<UUID> findBookingIdForProviderOffer(@Param("id") UUID id, @Param("providerId") UUID providerId);
+
+    @Query("SELECT o.booking.id FROM BookingOffer o WHERE o.id = :id")
+    Optional<UUID> findBookingIdForOffer(@Param("id") UUID id);
+
+    @Query("SELECT o.provider.id FROM BookingOffer o WHERE o.id = :id")
+    Optional<UUID> findProviderIdForOffer(@Param("id") UUID id);
+
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("SELECT o FROM BookingOffer o WHERE o.id = :id AND o.provider.id = :providerId")
     Optional<BookingOffer> findByIdAndProvider_IdWithLock(@Param("id") UUID id, @Param("providerId") UUID providerId);
@@ -29,6 +38,29 @@ public interface BookingOfferRepository extends JpaRepository<BookingOffer, UUID
     long countDistinctProvidersByBookingId(@Param("bookingId") UUID bookingId);
 
     List<BookingOffer> findByBookingId(UUID bookingId);
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT o FROM BookingOffer o WHERE o.booking.id = :bookingId AND o.provider.id IN :providerIds ORDER BY o.id")
+    List<BookingOffer> findHistoryWithLock(@Param("bookingId") UUID bookingId,
+                                         @Param("providerIds") Collection<UUID> providerIds);
+
+    @Query("""
+        SELECT COUNT(o) > 0 FROM BookingOffer o JOIN o.provider p JOIN p.user u
+        WHERE o.booking.id = :bookingId AND o.status = com.nhom6.motofix.enums.OfferStatus.ACCEPTED
+          AND p.isActive = TRUE AND p.approvalStatus = com.nhom6.motofix.enums.ApprovalStatus.APPROVED
+          AND u.status = 'active' AND (u.currentRole IS NULL OR u.currentRole = 'PROVIDER')
+          AND NOT EXISTS (SELECT b.id FROM Booking b WHERE b.provider.id = p.id AND b.status IN :providerStatuses)
+          AND NOT EXISTS (SELECT b.id FROM Booking b WHERE b.customer.id = u.id AND b.status IN :customerStatuses)
+        """)
+    boolean hasSelectableAcceptedOffers(@Param("bookingId") UUID bookingId,
+                                        @Param("providerStatuses") Collection<BookingStatus> providerStatuses,
+                                        @Param("customerStatuses") Collection<BookingStatus> customerStatuses);
+
+    // Recheck status and deadline atomically after waiting for a concurrent reset/accept.
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query("UPDATE BookingOffer o SET o.status = com.nhom6.motofix.enums.OfferStatus.EXPIRED "
+            + "WHERE o.id = :id AND o.status = com.nhom6.motofix.enums.OfferStatus.PENDING AND o.expiresAt <= :now")
+    int expirePendingIfDue(@Param("id") UUID id, @Param("now") LocalDateTime now);
 
     @Query("""
         SELECT o FROM BookingOffer o
@@ -157,7 +189,8 @@ public interface BookingOfferRepository extends JpaRepository<BookingOffer, UUID
         SELECT o FROM BookingOffer o
         JOIN FETCH o.booking b
         JOIN FETCH o.provider p
-        WHERE o.status = :status AND o.expiresAt < :now
+        WHERE o.status = :status AND o.expiresAt <= :now
+        ORDER BY o.id
         """)
     List<BookingOffer> findExpiredPendingOffers(
             @Param("status") OfferStatus status,

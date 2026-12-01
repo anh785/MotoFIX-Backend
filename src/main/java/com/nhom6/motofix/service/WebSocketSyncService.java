@@ -24,6 +24,28 @@ import java.util.UUID;
 public class WebSocketSyncService {
 
     private final ApplicationEventPublisher eventPublisher;
+    private final BookingSearchPolicy searchPolicy;
+    private final com.nhom6.motofix.repository.BookingRepository bookingRepository;
+    private final com.nhom6.motofix.repository.BookingOfferRepository offerRepository;
+
+    public void notifyOfferRefreshed(UUID providerId, IncomingOfferResponse offer) {
+        if (providerId == null || offer == null) return;
+        eventPublisher.publishEvent(new BookingSyncApplicationEvent(
+                "/topic/providers/" + providerId + "/offers",
+                SyncEventPayload.of(SyncEventType.OFFER_REFRESHED, offer.bookingId(), offer.offerId(),
+                        com.nhom6.motofix.enums.BookingStatus.SEARCHING, null, null,
+                        "Thời hạn phản hồi offer đã được cập nhật", offer, "/api/providers/incoming-offers")));
+    }
+
+    private void notifySearchAvailability(Booking booking) {
+        if (booking.getStatus() != com.nhom6.motofix.enums.BookingStatus.SEARCHING) return;
+        int round = searchPolicy.round(booking);
+        double radius = searchPolicy.radiusKm(booking);
+        notifySearchRoundUpdated(booking, new SearchRoundResponse(round, radius, 0,
+                (int) offerRepository.countDistinctProvidersByBookingId(booking.getId()),
+                "Điều kiện tìm kiếm đã được cập nhật", round, radius, booking.getLastSearchAt(),
+                searchPolicy.nextSearchAvailableAt(booking), searchPolicy.canSearchAgain(booking)), null);
+    }
 
     /**
      * Thông báo cho thợ khi có offer cứu hộ mới trong vùng quét.
@@ -88,6 +110,7 @@ public class WebSocketSyncService {
             );
             eventPublisher.publishEvent(new BookingSyncApplicationEvent(providerDest, providerPayload));
         }
+        notifySearchAvailability(booking);
     }
 
     public void notifyOfferDeclined(Booking booking, BookingOffer offer, ProviderProfile provider, User providerUser) {
@@ -188,6 +211,7 @@ public class WebSocketSyncService {
                 "/api/bookings/" + bookingId + "/offers"
         );
         eventPublisher.publishEvent(new BookingSyncApplicationEvent(dest, payload));
+        bookingRepository.findById(bookingId).ifPresent(this::notifySearchAvailability);
     }
 
     public void notifyOfferExpiredForBooking(UUID bookingId, UUID offerId) {

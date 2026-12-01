@@ -42,6 +42,9 @@ public class Booking {
     @Column(name = "search_round")
     private Integer searchRound = 1;
 
+    @Column(name = "last_search_at")
+    private LocalDateTime lastSearchAt;
+
     @Column(nullable = false)
     private Double latitude;
 
@@ -90,6 +93,9 @@ public class Booking {
         LocalDateTime now = LocalDateTime.now();
         if (createdAt == null) {
             createdAt = now;
+        }
+        if (lastSearchAt == null) {
+            lastSearchAt = createdAt;
         }
         if (updatedAt == null) {
             updatedAt = now;

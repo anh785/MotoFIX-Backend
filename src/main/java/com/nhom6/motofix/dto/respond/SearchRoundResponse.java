@@ -5,8 +5,18 @@ public record SearchRoundResponse(
         Double radiusKm,
         Integer candidatesCount,
         Integer totalProviders,
-        String message
+        String message,
+        Integer searchRound,
+        Double searchRadiusKm,
+        java.time.LocalDateTime lastSearchAt,
+        java.time.LocalDateTime nextSearchAvailableAt,
+        Boolean canSearchAgain
 ) {
+    public SearchRoundResponse(Integer round, Double radiusKm, Integer candidatesCount,
+                               Integer totalProviders, String message) {
+        this(round, radiusKm, candidatesCount, totalProviders, message, round, radiusKm, null, null, false);
+    }
+
     public SearchRoundResponse(
             Integer round,
             Double radiusKm,

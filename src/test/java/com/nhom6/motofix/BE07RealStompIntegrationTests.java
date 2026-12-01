@@ -198,6 +198,7 @@ public class BE07RealStompIntegrationTests {
 
     private static class BlockingStompHandler implements StompFrameHandler {
         private final BlockingQueue<SyncEventPayload> queue = new LinkedBlockingQueue<>();
+        private final BlockingQueue<SyncEventPayload> searchUpdates = new LinkedBlockingQueue<>();
 
         @Override
         public Type getPayloadType(StompHeaders headers) {
@@ -207,12 +208,24 @@ public class BE07RealStompIntegrationTests {
         @Override
         public void handleFrame(StompHeaders headers, Object payload) {
             if (payload instanceof SyncEventPayload p) {
-                queue.offer(p);
+                if (p.eventType() == SyncEventType.SEARCH_ROUND_UPDATED) searchUpdates.offer(p);
+                else queue.offer(p);
             }
         }
 
         public SyncEventPayload poll(long timeout, TimeUnit unit) throws InterruptedException {
             return queue.poll(timeout, unit);
+        }
+
+        public void assertSearchAvailabilityUpdated() throws InterruptedException {
+            SyncEventPayload update = searchUpdates.poll(5, TimeUnit.SECONDS);
+            assertNotNull(update, "Thay đổi ACCEPTED phải đồng bộ điều kiện mở rộng qua STOMP thật");
+            java.util.Map<?, ?> data = assertInstanceOf(java.util.Map.class, update.data());
+            assertEquals(1, data.get("searchRound"));
+            assertEquals(3.0, data.get("searchRadiusKm"));
+            assertNotNull(data.get("lastSearchAt"));
+            assertNotNull(data.get("nextSearchAvailableAt"));
+            assertEquals(false, data.get("canSearchAgain"));
         }
     }
 
@@ -282,6 +295,7 @@ public class BE07RealStompIntegrationTests {
         assertNotNull(custEvent1, "Khách hàng phải nhận được sự kiện khi Thợ 1 đồng ý");
         assertEquals(SyncEventType.OFFER_ACCEPTED, custEvent1.eventType());
         assertEquals(offer1.getId(), custEvent1.offerId());
+        customerHandler.assertSearchAvailabilityUpdated();
 
         // Thợ 1 nhận OFFER_ACCEPTED để đồng bộ 2 danh sách trên các tab/thiết bị
         SyncEventPayload p1AcceptedEvent = p1Handler.poll(5, TimeUnit.SECONDS);
@@ -302,6 +316,7 @@ public class BE07RealStompIntegrationTests {
         assertNotNull(custEvent2, "Khách hàng phải nhận được sự kiện khi Thợ 2 đồng ý");
         assertEquals(SyncEventType.OFFER_ACCEPTED, custEvent2.eventType());
         assertEquals(offer2.getId(), custEvent2.offerId());
+        customerHandler.assertSearchAvailabilityUpdated();
 
         // Thợ 2 nhận OFFER_ACCEPTED để đồng bộ 2 danh sách trên các tab/thiết bị
         SyncEventPayload p2AcceptedEvent = p2Handler.poll(5, TimeUnit.SECONDS);
@@ -374,6 +389,7 @@ public class BE07RealStompIntegrationTests {
         assertNotNull(acceptedEvent);
         assertEquals(SyncEventType.OFFER_ACCEPTED, acceptedEvent.eventType());
         assertEquals(offer.getId(), acceptedEvent.offerId());
+        customerHandler.assertSearchAvailabilityUpdated();
 
         // Thợ 1 logout (làm thợ offline và expire offer)
         authService.logout(provider1);
@@ -383,6 +399,7 @@ public class BE07RealStompIntegrationTests {
         assertNotNull(expiredEvent, "Khách hàng phải nhận được thông báo OFFER_EXPIRED khi thợ logout hoặc tắt online");
         assertEquals(SyncEventType.OFFER_EXPIRED, expiredEvent.eventType());
         assertEquals(offer.getId(), expiredEvent.offerId());
+        customerHandler.assertSearchAvailabilityUpdated();
 
         customerSession.disconnect();
     }

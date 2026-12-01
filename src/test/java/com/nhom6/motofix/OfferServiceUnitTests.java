@@ -89,7 +89,10 @@ class OfferServiceUnitTests {
         offer.setStatus(OfferStatus.PENDING);
         offer.setExpiresAt(LocalDateTime.now().plusMinutes(5));
 
-        when(providerProfileRepository.findByUserId(userId)).thenReturn(Optional.of(provider));
+        when(providerProfileRepository.findIdByUserId(userId)).thenReturn(Optional.of(providerId));
+        when(offerRepository.findBookingIdForProviderOffer(offerId, providerId)).thenReturn(Optional.of(bookingId));
+        when(bookingRepository.findByIdWithLock(bookingId)).thenReturn(Optional.of(booking));
+        when(providerProfileRepository.findByIdWithLock(providerId)).thenReturn(Optional.of(provider));
         when(bookingRepository.hasActiveBookings(providerId, UserService.ACTIVE_PROVIDER_STATUSES)).thenReturn(false);
         when(offerRepository.findByIdAndProvider_IdWithLock(offerId, providerId)).thenReturn(Optional.of(offer));
         when(offerRepository.save(offer)).thenReturn(offer);

@@ -2,6 +2,7 @@ package com.nhom6.motofix.enums;
 
 public enum SyncEventType {
     OFFER_NEW,
+    OFFER_REFRESHED,
     OFFER_ACCEPTED,
     OFFER_DECLINED,
     OFFER_EXPIRED,

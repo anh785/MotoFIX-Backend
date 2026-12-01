@@ -197,8 +197,8 @@ class OfferStatsAndRealtimeSyncTests {
         User p1User = createTestUser("Thợ Gần 1", providerRole, "PROVIDER");
         ProviderProfile p1 = createProvider(p1User, "Tiệm Gần 1", 11.9404, 108.4583, 15.0f);
 
-        User p2User = createTestUser("Thợ Xa 2 (~7km)", providerRole, "PROVIDER");
-        ProviderProfile p2 = createProvider(p2User, "Tiệm Xa 2", 12.0030, 108.4583, 15.0f);
+        User p2User = createTestUser("Thợ Xa 2 (~5km)", providerRole, "PROVIDER");
+        ProviderProfile p2 = createProvider(p2User, "Tiệm Xa 2", 11.9850, 108.4583, 15.0f);
 
         CreateBookingRequest req = new CreateBookingRequest(
                 "Bể bánh xe",
@@ -232,9 +232,13 @@ class OfferStatsAndRealtimeSyncTests {
         o1.setExpiresAt(LocalDateTime.now().minusMinutes(1));
         bookingOfferRepository.save(o1);
 
+        Booking waiting = bookingRepository.findById(created.id()).orElseThrow();
+        waiting.setLastSearchAt(LocalDateTime.now().minusMinutes(16));
+        bookingRepository.save(waiting);
+
         webSocketEventBridge.clearCapturedEvents();
 
-        // Mở rộng sang vòng 2 (10 km): sẽ tìm thấy cả p1 (đã có offer EXPIRED ở vòng 1) và p2 (mới)
+        // Mở rộng sang vòng 2 (6 km): tìm thấy p1 (offer EXPIRED ở vòng 1) và p2 (mới)
         // Nhưng totalProviders phải đếm DISTINCT providerId = 2 (không đếm trùng p1 = 3)!
         mockMvc.perform(post("/api/bookings/" + created.id() + "/search-rounds")
                         .header("Authorization", "Bearer " + customerToken)
@@ -242,7 +246,7 @@ class OfferStatsAndRealtimeSyncTests {
                         .content(objectMapper.writeValueAsString(new SearchRoundRequest(1))))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.round").value(2))
-                .andExpect(jsonPath("$.radiusKm").value(10.0))
+                .andExpect(jsonPath("$.radiusKm").value(6.0))
                 .andExpect(jsonPath("$.candidatesCount").value(2))
                 .andExpect(jsonPath("$.totalProviders").value(2));
 

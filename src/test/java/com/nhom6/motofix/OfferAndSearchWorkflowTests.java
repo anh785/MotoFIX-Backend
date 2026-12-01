@@ -361,15 +361,15 @@ class OfferAndSearchWorkflowTests {
     }
 
     @Test
-    @DisplayName("BE04-06 (05-10, 05-11, 05-16, 05-17): Tìm lại đa lượt 5 km -> 10 km -> 15 km")
+    @DisplayName("BE04-06: Tìm lại đa lượt 3 km -> 6 km -> 10 km, chờ đủ 15 phút mỗi lượt")
     void testSearchRounds_ProgressionAndLimits() throws Exception {
         // Đặt điểm cứu hộ ở xa (Thủ Đức: 10.8500, 106.7500)
-        // Provider 1 ở Q1 (cách ~11 km) không nằm trong 5 km hay 10 km
+        // Provider 1 ở Q1 (cách ~11 km) nằm ngoài bán kính tối đa 10 km
         // Provider 2 ở Bình Thạnh (cách ~7 km) nằm trong 10 km
         // Provider 3 ở Thủ Đức (cách ~1 km)
         Booking b = createSearchingBooking(customer1, 10.8500, 106.7500);
 
-        // 1. Khi còn PENDING chưa tới hạn -> Bị chặn 409 Conflict không cho mở lượt mới (05-11)
+        // 1. Chưa đủ thời gian chờ -> 409 Conflict, bất kể còn PENDING hay không.
         BookingOffer pendingOffer = new BookingOffer();
         pendingOffer.setBooking(b);
         pendingOffer.setProvider(providerProfile3);
@@ -381,11 +381,13 @@ class OfferAndSearchWorkflowTests {
         mockMvc.perform(post("/api/bookings/" + b.getId() + "/search-rounds")
                         .header("Authorization", "Bearer " + customer1Token))
                 .andExpect(status().isConflict())
-                .andExpect(jsonPath("$.message", containsString("chờ hết hạn")));
+                .andExpect(jsonPath("$.message", containsString("thời gian chờ")));
 
         // Giả lập offer hết hạn (EXPIRED)
         pendingOffer.setStatus(OfferStatus.EXPIRED);
         bookingOfferRepository.save(pendingOffer);
+        b.setLastSearchAt(LocalDateTime.now().minusMinutes(16));
+        bookingRepository.save(b);
 
         // 2. Chống gửi lặp lượt: client gửi expectedRound không khớp -> 400 Bad Request
         SearchRoundRequest wrongRoundReq = new SearchRoundRequest(99);
@@ -395,36 +397,40 @@ class OfferAndSearchWorkflowTests {
                         .content(objectMapper.writeValueAsString(wrongRoundReq)))
                 .andExpect(status().isBadRequest());
 
-        // 3. Kích hoạt lượt 2 (10 km) thành công (05-10)
+        // 3. Kích hoạt lượt 2 (6 km) thành công
         mockMvc.perform(post("/api/bookings/" + b.getId() + "/search-rounds")
                         .header("Authorization", "Bearer " + customer1Token))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.round").value(2))
-                .andExpect(jsonPath("$.radiusKm").value(10.0));
+                .andExpect(jsonPath("$.radiusKm").value(6.0));
 
         Booking bRound2 = bookingRepository.findById(b.getId()).orElseThrow();
         assertEquals(2, bRound2.getSearchRound());
 
-        // 4. Kích hoạt tiếp lượt 3 (15 km)
+        // 4. Kích hoạt tiếp lượt 3 (10 km) sau một thời gian chờ mới
         // Trước tiên cho các offer lượt 2 hết hạn
         bookingOfferRepository.expireAllOffersForBooking(b.getId(), OfferStatus.EXPIRED, List.of(OfferStatus.PENDING));
+
+        bRound2 = bookingRepository.findById(b.getId()).orElseThrow();
+        bRound2.setLastSearchAt(LocalDateTime.now().minusMinutes(16));
+        bookingRepository.save(bRound2);
 
         mockMvc.perform(post("/api/bookings/" + b.getId() + "/search-rounds")
                         .header("Authorization", "Bearer " + customer1Token))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.round").value(3))
-                .andExpect(jsonPath("$.radiusKm").value(15.0));
+                .andExpect(jsonPath("$.radiusKm").value(10.0));
 
         Booking bRound3 = bookingRepository.findById(b.getId()).orElseThrow();
         assertEquals(3, bRound3.getSearchRound());
 
-        // 5. Quá 15 km (trần tối đa) -> Bị từ chối 400 Bad Request (05-17)
+        // 5. Quá 10 km (trần tối đa) -> 400 Bad Request
         bookingOfferRepository.expireAllOffersForBooking(b.getId(), OfferStatus.EXPIRED, List.of(OfferStatus.PENDING));
 
         mockMvc.perform(post("/api/bookings/" + b.getId() + "/search-rounds")
                         .header("Authorization", "Bearer " + customer1Token))
                 .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.message", containsString("15 km")));
+                .andExpect(jsonPath("$.message", containsString("10 km")));
     }
 
     @Test
@@ -442,6 +448,8 @@ class OfferAndSearchWorkflowTests {
         ProviderProfile provB = createProvider(provUserB, "Tiệm Expired", testLat + 0.01, testLng + 0.01, 10.0f);
 
         Booking b = createSearchingBooking(customer1, testLat, testLng);
+        b.setLastSearchAt(LocalDateTime.now().minusMinutes(16));
+        bookingRepository.save(b);
 
         // Thợ A từ chối (DECLINED)
         BookingOffer offer1 = new BookingOffer();
@@ -461,7 +469,7 @@ class OfferAndSearchWorkflowTests {
         offer2.setExpiresAt(LocalDateTime.now().minusMinutes(5));
         offer2 = bookingOfferRepository.save(offer2);
 
-        // Kích hoạt lượt 2 (10 km)
+        // Kích hoạt lượt 2 (6 km)
         mockMvc.perform(post("/api/bookings/" + b.getId() + "/search-rounds")
                         .header("Authorization", "Bearer " + customer1Token))
                 .andExpect(status().isOk())

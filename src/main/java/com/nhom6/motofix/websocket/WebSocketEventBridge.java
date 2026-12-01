@@ -20,7 +20,7 @@ public class WebSocketEventBridge {
     private final SimpMessagingTemplate messagingTemplate;
     private final List<BookingSyncApplicationEvent> capturedEvents = new CopyOnWriteArrayList<>();
 
-    @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT, fallbackExecution = true)
+    @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
     public void onSyncEvent(BookingSyncApplicationEvent event) {
         if (event == null || event.destination() == null || event.payload() == null) {
             return;

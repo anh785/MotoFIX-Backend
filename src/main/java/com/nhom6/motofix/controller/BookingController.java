@@ -135,7 +135,7 @@ public class BookingController {
     }
 
     /**
-     * API kích hoạt vòng tìm lại mở rộng bán kính (5 km -> 10 km -> 15 km).
+     * API kích hoạt vòng tìm lại mở rộng bán kính (3 km -> 6 km -> 10 km).
      * POST /api/bookings/{id}/search-rounds
      */
     @PostMapping("/{id}/search-rounds")

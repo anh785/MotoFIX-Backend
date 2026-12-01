@@ -6,10 +6,8 @@ import lombok.AllArgsConstructor;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
 import lombok.Setter;
-import org.springframework.beans.factory.annotation.Value;
 
 import java.math.BigDecimal;
-import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.UUID;
 
@@ -60,8 +58,5 @@ public class BookingOffer {
     @PrePersist
     protected void onCreate() {
         createdAt = LocalDateTime.now();
-        if (expiresAt == null) {
-            expiresAt = createdAt.plusMinutes(10);
-        }
     }
 }
