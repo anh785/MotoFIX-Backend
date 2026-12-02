@@ -26,6 +26,7 @@ import com.nhom6.motofix.repository.RoleRepository;
 import com.nhom6.motofix.repository.UserRepository;
 import com.nhom6.motofix.security.JwtService;
 import com.nhom6.motofix.service.BookingService;
+import com.nhom6.motofix.service.MapboxService;
 import com.nhom6.motofix.service.OfferService;
 import com.nhom6.motofix.service.ProviderService;
 import com.nhom6.motofix.websocket.BookingSyncApplicationEvent;
@@ -37,6 +38,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.messaging.Message;
 import org.springframework.messaging.MessageChannel;
 import org.springframework.messaging.simp.stomp.StompCommand;
@@ -46,14 +48,19 @@ import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.context.WebApplicationContext;
 
 import java.math.BigDecimal;
+import java.sql.Timestamp;
+import java.time.Instant;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutorService;
@@ -61,7 +68,10 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.anyDouble;
+import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -112,6 +122,12 @@ class OfferStatsAndRealtimeSyncTests {
     @Autowired
     private StompAuthChannelInterceptor stompAuthChannelInterceptor;
 
+    @Autowired
+    private JdbcTemplate jdbc;
+
+    @MockitoBean
+    private MapboxService mapboxService;
+
     private final ObjectMapper objectMapper = new ObjectMapper().findAndRegisterModules();
 
     private Role customerRole;
@@ -128,6 +144,20 @@ class OfferStatsAndRealtimeSyncTests {
                 .apply(springSecurity())
                 .build();
         webSocketEventBridge.clearCapturedEvents();
+
+        when(mapboxService.calculateMatrix(anyList(), anyDouble(), anyDouble())).thenAnswer(inv -> {
+            List<MapboxService.CoordinateOrigin> origins = inv.getArgument(0);
+            double destLat = inv.getArgument(1);
+            double destLng = inv.getArgument(2);
+            Map<UUID, MapboxService.RouteMetrics> result = new LinkedHashMap<>();
+            for (MapboxService.CoordinateOrigin o : origins) {
+                double dLatM = (o.latitude() - destLat) * 110600.0;
+                double dLngM = (o.longitude() - destLng) * 111320.0 * Math.cos(Math.toRadians(destLat));
+                double distM = Math.max(100.0, Math.hypot(dLatM, dLngM));
+                result.put(o.providerId(), new MapboxService.RouteMetrics(distM, Math.max(60, (int) (distM / 8.0))));
+            }
+            return result;
+        });
 
         customerRole = roleRepository.findByName("CUSTOMER").orElseGet(() -> {
             Role r = new Role();
@@ -149,6 +179,7 @@ class OfferStatsAndRealtimeSyncTests {
         }
         createdBookingIds.clear();
         for (UUID providerId : createdProviderIds) {
+            jdbc.update("DELETE FROM provider_locations WHERE provider_id = ?", providerId);
             providerProfileRepository.deleteById(providerId);
         }
         createdProviderIds.clear();
@@ -183,6 +214,11 @@ class OfferStatsAndRealtimeSyncTests {
         p.setApprovalStatus(ApprovalStatus.APPROVED);
         p.setActive(true);
         ProviderProfile saved = providerProfileRepository.save(p);
+        Timestamp now = Timestamp.from(Instant.now());
+        jdbc.update(
+                "INSERT INTO provider_locations(provider_id, latitude, longitude, accuracy_m, heading, speed_mps, recorded_at, updated_at) VALUES (?,?,?,?,?,?,?,?)",
+                saved.getId(), (double) saved.getBaseLat(), (double) saved.getBaseLng(), 10.0, 0.0, 0.0, now, now
+        );
         createdProviderIds.add(saved.getId());
         return saved;
     }

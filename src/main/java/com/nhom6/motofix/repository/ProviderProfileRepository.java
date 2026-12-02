@@ -40,6 +40,9 @@ public interface ProviderProfileRepository extends JpaRepository<ProviderProfile
     @Query("SELECT p FROM ProviderProfile p WHERE p.id IN :ids ORDER BY p.id ASC")
     List<ProviderProfile> findAllByIdInWithLock(@Param("ids") List<UUID> ids);
 
+    @Query(value = "SELECT p.id FROM provider_profile p WHERE p.id IN (:ids) ORDER BY p.id ASC FOR UPDATE", nativeQuery = true)
+    List<UUID> lockProviderProfilesByIds(@Param("ids") List<UUID> ids);
+
     @Query("SELECT p FROM ProviderProfile p LEFT JOIN FETCH p.user WHERE p.id = :id")
     Optional<ProviderProfile> findByIdWithUser(@Param("id") UUID id);
 
@@ -71,7 +74,8 @@ public interface ProviderProfileRepository extends JpaRepository<ProviderProfile
                extensions.ST_Distance(pl.location, pt.g) AS "distanceM",
                pl.latitude AS latitude,
                pl.longitude AS longitude,
-               p.service_radius_km AS "serviceRadiusKm"
+               p.service_radius_km AS "serviceRadiusKm",
+               pl.recorded_at AS "recordedAt"
         FROM provider_profile p
         JOIN users u ON u.id = p.user_id
         JOIN provider_locations pl ON pl.provider_id = p.id,
@@ -131,7 +135,7 @@ public interface ProviderProfileRepository extends JpaRepository<ProviderProfile
             @Param("bookingId") UUID bookingId,
             @Param("customerId") UUID customerId,
             @Param("now") java.time.LocalDateTime now,
-            @Param("minRecordedAt") java.time.LocalDateTime minRecordedAt,
+            @Param("minRecordedAt") java.time.Instant minRecordedAt,
             @Param("maxAccuracyM") double maxAccuracyM);
 
     // Fresh snapshot after the spatial query has acquired every provider lock.

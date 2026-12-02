@@ -201,8 +201,8 @@ public class ProviderService {
                 throw new BadRequestException("Chỉ thợ đã được phê duyệt (APPROVED) mới được phép bật nhận đơn.");
             }
             // Bắt buộc có GPS hợp lệ và còn mới trước khi bật nhận đơn
-            LocalDateTime now = LocalDateTime.now(clock);
-            LocalDateTime minRecordedAt = now.minus(locationMaxAge);
+            java.time.Instant nowInstant = java.time.Instant.now(clock);
+            java.time.Instant minRecordedAt = nowInstant.minus(locationMaxAge);
             ProviderLocation loc = providerLocationRepository.findByProviderId(provider.getId()).orElse(null);
             if (loc == null
                     || loc.getRecordedAt() == null
@@ -261,13 +261,13 @@ public class ProviderService {
             throw new BadRequestException("Độ chính xác GPS không hợp lệ hoặc vượt quá ngưỡng cho phép (" + (int) locationMaxAccuracyM + "m)");
         }
 
-        LocalDateTime now = LocalDateTime.now(clock);
-        LocalDateTime recordedAt = LocalDateTime.ofInstant(request.recordedAt(), clock.getZone());
+        java.time.Instant nowInstant = java.time.Instant.now(clock);
+        java.time.Instant recordedAt = request.recordedAt();
 
-        if (recordedAt.isAfter(now.plusSeconds(60))) {
+        if (recordedAt.isAfter(nowInstant.plusSeconds(60))) {
             throw new BadRequestException("Thời điểm lấy GPS (recordedAt) không được vượt quá thời gian hiện tại");
         }
-        if (recordedAt.isBefore(now.minus(locationMaxAge))) {
+        if (recordedAt.isBefore(nowInstant.minus(locationMaxAge))) {
             throw new BadRequestException("Dữ liệu GPS đã quá hạn (" + locationMaxAge.toSeconds() + " giây)");
         }
 
@@ -279,7 +279,7 @@ public class ProviderService {
                 request.heading(),
                 request.speedMps(),
                 recordedAt,
-                now
+                nowInstant
         );
 
         boolean updated = affected > 0;
@@ -300,8 +300,8 @@ public class ProviderService {
                         current.getAccuracyM(),
                         current.getHeading(),
                         current.getSpeedMps(),
-                        current.getRecordedAt(),
-                        current.getUpdatedAt(),
+                        LocalDateTime.ofInstant(current.getRecordedAt(), clock.getZone()),
+                        LocalDateTime.ofInstant(current.getUpdatedAt(), clock.getZone()),
                         false,
                         null
                 );
@@ -317,9 +317,9 @@ public class ProviderService {
                     current.getAccuracyM(),
                     current.getHeading(),
                     current.getSpeedMps(),
-                    current.getRecordedAt(),
-                    current.getUpdatedAt(),
-                    current.getRecordedAt().isBefore(now.minus(locationMaxAge)),
+                    LocalDateTime.ofInstant(current.getRecordedAt(), clock.getZone()),
+                    LocalDateTime.ofInstant(current.getUpdatedAt(), clock.getZone()),
+                    current.getRecordedAt().isBefore(nowInstant.minus(locationMaxAge)),
                     updated
             );
         }
@@ -331,8 +331,8 @@ public class ProviderService {
                 request.accuracyM(),
                 request.heading(),
                 request.speedMps(),
-                recordedAt,
-                now,
+                LocalDateTime.ofInstant(recordedAt, clock.getZone()),
+                LocalDateTime.ofInstant(nowInstant, clock.getZone()),
                 false,
                 updated
         );

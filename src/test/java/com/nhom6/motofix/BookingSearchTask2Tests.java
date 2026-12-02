@@ -14,6 +14,8 @@ import org.junit.jupiter.api.*;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.context.WebApplicationContext;
@@ -21,12 +23,17 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
 import java.math.BigDecimal;
+import java.sql.Timestamp;
 import java.time.Duration;
+import java.time.Instant;
 import java.time.LocalDateTime;
 import java.util.*;
 import java.util.concurrent.*;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.anyDouble;
+import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
@@ -50,6 +57,8 @@ class BookingSearchTask2Tests {
     @Autowired JwtService jwt;
     @Autowired WebApplicationContext context;
     @Autowired PlatformTransactionManager transactionManager;
+    @Autowired JdbcTemplate jdbc;
+    @MockitoBean MapboxService mapboxService;
     @Value("${booking.offer-ttl}") Duration ttl;
     private MockMvc mvc;
     private final List<UUID> bookingIds = new CopyOnWriteArrayList<>();
@@ -60,6 +69,19 @@ class BookingSearchTask2Tests {
     void setup() {
         mvc = MockMvcBuilders.webAppContextSetup(context).apply(springSecurity()).build();
         bridge.clearCapturedEvents();
+        when(mapboxService.calculateMatrix(anyList(), anyDouble(), anyDouble())).thenAnswer(inv -> {
+            List<MapboxService.CoordinateOrigin> origins = inv.getArgument(0);
+            double destLat = inv.getArgument(1);
+            double destLng = inv.getArgument(2);
+            Map<UUID, MapboxService.RouteMetrics> result = new LinkedHashMap<>();
+            for (MapboxService.CoordinateOrigin o : origins) {
+                double dLatM = (o.latitude() - destLat) * 110600.0;
+                double dLngM = (o.longitude() - destLng) * 111320.0 * Math.cos(Math.toRadians(destLat));
+                double distM = Math.max(100.0, Math.hypot(dLatM, dLngM));
+                result.put(o.providerId(), new MapboxService.RouteMetrics(distM, Math.max(60, (int) (distM / 8.0))));
+            }
+            return result;
+        });
     }
 
     @AfterEach
@@ -68,7 +90,10 @@ class BookingSearchTask2Tests {
             offerRepository.deleteAll(offerRepository.findByBookingId(id));
             bookingRepository.deleteById(id);
         }
-        for (UUID id : providerIds) providerRepository.deleteById(id);
+        for (UUID id : providerIds) {
+            jdbc.update("DELETE FROM provider_locations WHERE provider_id = ?", id);
+            providerRepository.deleteById(id);
+        }
         for (UUID id : userIds) userRepository.deleteById(id);
     }
 
@@ -96,6 +121,11 @@ class BookingSearchTask2Tests {
         p.setBaseLat((float) (LAT + northKm / 110.6)); p.setBaseLng((float) LNG);
         p.setServiceRadiusKm(20f); p.setApprovalStatus(ApprovalStatus.APPROVED); p.setActive(true);
         p = providerRepository.save(p);
+        Timestamp now = Timestamp.from(Instant.now());
+        jdbc.update(
+                "INSERT INTO provider_locations(provider_id, latitude, longitude, accuracy_m, heading, speed_mps, recorded_at, updated_at) VALUES (?,?,?,?,?,?,?,?)",
+                p.getId(), (double) p.getBaseLat(), (double) p.getBaseLng(), 10.0, 0.0, 0.0, now, now
+        );
         providerIds.add(p.getId());
         return p;
     }

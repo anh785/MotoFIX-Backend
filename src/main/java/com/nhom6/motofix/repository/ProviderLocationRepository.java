@@ -6,7 +6,7 @@ import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
-import java.time.LocalDateTime;
+import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -16,14 +16,14 @@ public interface ProviderLocationRepository extends JpaRepository<ProviderLocati
     Optional<ProviderLocation> findByProviderId(UUID providerId);
 
     @Query("""
-            SELECT pl.providerId FROM ProviderLocation pl
+            SELECT pl FROM ProviderLocation pl
             WHERE pl.providerId IN :providerIds
               AND pl.recordedAt >= :minRecordedAt
               AND pl.accuracyM <= :maxAccuracyM
             """)
-    List<UUID> findFreshProviderIds(
+    List<ProviderLocation> findFreshLocations(
             @Param("providerIds") List<UUID> providerIds,
-            @Param("minRecordedAt") LocalDateTime minRecordedAt,
+            @Param("minRecordedAt") Instant minRecordedAt,
             @Param("maxAccuracyM") double maxAccuracyM
     );
 
@@ -54,7 +54,7 @@ public interface ProviderLocationRepository extends JpaRepository<ProviderLocati
             @Param("accuracyM") double accuracyM,
             @Param("heading") Double heading,
             @Param("speedMps") Double speedMps,
-            @Param("recordedAt") LocalDateTime recordedAt,
-            @Param("updatedAt") LocalDateTime updatedAt
+            @Param("recordedAt") Instant recordedAt,
+            @Param("updatedAt") Instant updatedAt
     );
 }

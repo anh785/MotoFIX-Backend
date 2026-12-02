@@ -26,6 +26,8 @@ import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.context.WebApplicationContext;
 
 import java.math.BigDecimal;
+import java.sql.Timestamp;
+import java.time.Instant;
 import java.time.LocalDateTime;
 import java.util.*;
 import java.util.concurrent.*;
@@ -57,6 +59,7 @@ class BookingDistributionTask3Tests {
     @Autowired PlatformTransactionManager transactionManager;
     @Autowired WebApplicationContext context;
     @MockitoBean OfferExpirationJob expirationJob;
+    @MockitoBean MapboxService mapboxService;
     private final ObjectMapper json = new ObjectMapper().findAndRegisterModules();
     private final List<UUID> userIds = new ArrayList<>(), providerIds = new ArrayList<>();
     private final List<UUID> bookingIds = new CopyOnWriteArrayList<>();
@@ -70,6 +73,19 @@ class BookingDistributionTask3Tests {
         customerRole = role("CUSTOMER"); providerRole = role("PROVIDER");
         statistics = emf.unwrap(SessionFactory.class).getStatistics();
         bridge.clearCapturedEvents();
+        when(mapboxService.calculateMatrix(anyList(), anyDouble(), anyDouble())).thenAnswer(inv -> {
+            List<MapboxService.CoordinateOrigin> origins = inv.getArgument(0);
+            double destLat = inv.getArgument(1);
+            double destLng = inv.getArgument(2);
+            Map<UUID, MapboxService.RouteMetrics> result = new LinkedHashMap<>();
+            for (MapboxService.CoordinateOrigin o : origins) {
+                double dLatM = (o.latitude() - destLat) * 110600.0;
+                double dLngM = (o.longitude() - destLng) * 111320.0 * Math.cos(Math.toRadians(destLat));
+                double distM = Math.max(100.0, Math.hypot(dLatM, dLngM));
+                result.put(o.providerId(), new MapboxService.RouteMetrics(distM, Math.max(60, (int) (distM / 8.0))));
+            }
+            return result;
+        });
     }
 
     @AfterEach
@@ -77,6 +93,7 @@ class BookingDistributionTask3Tests {
         new TransactionTemplate(transactionManager).executeWithoutResult(status -> {
             deleteByIds("DELETE FROM booking_offers WHERE booking_id = ?", bookingIds);
             deleteByIds("DELETE FROM bookings WHERE id = ?", bookingIds);
+            deleteByIds("DELETE FROM provider_locations WHERE provider_id = ?", providerIds);
             deleteByIds("DELETE FROM provider_profile WHERE id = ?", providerIds);
             deleteByIds("DELETE FROM user_roles WHERE user_id = ?", userIds);
             deleteByIds("DELETE FROM users WHERE id = ?", userIds);
@@ -115,17 +132,21 @@ class BookingDistributionTask3Tests {
     }
 
     private List<UUID> providers(int size, double northKm) {
-        List<Object[]> users = new ArrayList<>(), roles = new ArrayList<>(), profiles = new ArrayList<>();
+        List<Object[]> users = new ArrayList<>(), roles = new ArrayList<>(), profiles = new ArrayList<>(), locations = new ArrayList<>();
         List<UUID> result = new ArrayList<>(); LocalDateTime now = LocalDateTime.now();
+        Timestamp tsNow = Timestamp.from(Instant.now());
         for (int i = 0; i < size; i++) {
             UUID userId = insertUser("PROVIDER", users, roles), id = UUID.randomUUID();
-            profiles.add(new Object[]{id, userId, "Task 3", "Task 3", (float) (LAT + northKm / 110.6),
+            double lat = LAT + northKm / 110.6;
+            profiles.add(new Object[]{id, userId, "Task 3", "Task 3", (float) lat,
                     (float) LNG, 20f, "APPROVED", true, 0, now, now});
+            locations.add(new Object[]{id, lat, LNG, 10.0, 0.0, 0.0, tsNow, tsNow});
             providerIds.add(id); result.add(id);
         }
         new TransactionTemplate(transactionManager).executeWithoutResult(status -> {
             insertUsers(users, roles);
             jdbc.batchUpdate("INSERT INTO provider_profile(id,user_id,business_name,address,base_lat,base_lng,service_radius_km,approval_status,is_active,rating_count,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)", profiles);
+            jdbc.batchUpdate("INSERT INTO provider_locations(provider_id,latitude,longitude,accuracy_m,heading,speed_mps,recorded_at,updated_at) VALUES (?,?,?,?,?,?,?,?)", locations);
         });
         return result;
     }
@@ -172,7 +193,7 @@ class BookingDistributionTask3Tests {
         long prepared = statistics.getPrepareStatementCount();
         assertEquals(125, response.totalProviders());
         assertTrue(prepared < 50, "Dispatch must avoid N+1 selects/inserts, prepared statements=" + prepared);
-        verify(providerRepository, times(1)).findNearbyEligibleProviders(anyDouble(), anyDouble(), anyDouble(), eq(response.id()), eq(c.getId()), any(), any(), anyDouble());
+        verify(providerRepository, times(1)).findNearbyEligibleProviders(anyDouble(), anyDouble(), anyDouble(), any(UUID.class), eq(c.getId()), any(), any(), anyDouble());
         List<BookingOffer> saved = offerRepository.findByBookingId(response.id());
         assertEquals(expected, saved.stream().map(o -> o.getProvider().getId()).collect(java.util.stream.Collectors.toSet()));
         assertEquals(125, saved.size()); assertEquals(125, events(response.id(), SyncEventType.OFFER_NEW).size());

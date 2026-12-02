@@ -9,6 +9,7 @@ import com.nhom6.motofix.exception.ConflictException;
 import com.nhom6.motofix.repository.*;
 import com.nhom6.motofix.security.JwtService;
 import com.nhom6.motofix.service.BookingService;
+import com.nhom6.motofix.service.MapboxService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -16,16 +17,23 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.MediaType;
 import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.context.WebApplicationContext;
 
 import java.math.BigDecimal;
+import java.time.Instant;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.anyDouble;
+import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
@@ -69,6 +77,9 @@ public class BE09EndToEndWorkflowTests {
     @Autowired
     private PasswordEncoder passwordEncoder;
 
+    @MockitoBean
+    private MapboxService mapboxService;
+
     private User adminUser;
     private String adminToken;
 
@@ -106,6 +117,20 @@ public class BE09EndToEndWorkflowTests {
             adminUser = userRepository.save(adminUser);
         }
         adminToken = jwtService.generateToken(adminUser);
+
+        when(mapboxService.calculateMatrix(anyList(), anyDouble(), anyDouble())).thenAnswer(inv -> {
+            List<MapboxService.CoordinateOrigin> origins = inv.getArgument(0);
+            double destLat = inv.getArgument(1);
+            double destLng = inv.getArgument(2);
+            Map<UUID, MapboxService.RouteMetrics> result = new LinkedHashMap<>();
+            for (MapboxService.CoordinateOrigin o : origins) {
+                double dLatM = (o.latitude() - destLat) * 110600.0;
+                double dLngM = (o.longitude() - destLng) * 111320.0 * Math.cos(Math.toRadians(destLat));
+                double distM = Math.max(100.0, Math.hypot(dLatM, dLngM));
+                result.put(o.providerId(), new MapboxService.RouteMetrics(distM, Math.max(60, (int) (distM / 8.0))));
+            }
+            return result;
+        });
     }
 
     @Test
@@ -215,6 +240,14 @@ public class BE09EndToEndWorkflowTests {
 
         t1 = userRepository.findById(t1.getId()).orElseThrow();
         t1Token = jwtService.generateToken(t1);
+
+        // Thợ cập nhật GPS trước khi bật online
+        mockMvc.perform(put("/api/providers/me/location")
+                        .header("Authorization", "Bearer " + t1Token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(new UpdateProviderLocationRequest(
+                                10.7800, 106.6990, 8.0, 0.0, 0.0, Instant.now()))))
+                .andExpect(status().isOk());
 
         mockMvc.perform(patch("/api/providers/me/active")
                         .header("Authorization", "Bearer " + t1Token)

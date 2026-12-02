@@ -24,6 +24,7 @@ import com.nhom6.motofix.repository.RoleRepository;
 import com.nhom6.motofix.repository.UserRepository;
 import com.nhom6.motofix.security.JwtService;
 import com.nhom6.motofix.service.BookingService;
+import com.nhom6.motofix.service.MapboxService;
 import com.nhom6.motofix.service.OfferService;
 import com.nhom6.motofix.websocket.BookingSyncApplicationEvent;
 import com.nhom6.motofix.websocket.WebSocketEventBridge;
@@ -33,15 +34,21 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.context.WebApplicationContext;
 
 import java.math.BigDecimal;
+import java.sql.Timestamp;
+import java.time.Instant;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutorService;
@@ -50,6 +57,9 @@ import java.util.concurrent.Future;
 
 import static org.hamcrest.Matchers.hasSize;
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.anyDouble;
+import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -101,6 +111,12 @@ class OfferLimitAndSplitApiTests {
     @Autowired
     private WebSocketEventBridge webSocketEventBridge;
 
+    @Autowired
+    private JdbcTemplate jdbc;
+
+    @MockitoBean
+    private MapboxService mapboxService;
+
     private final ObjectMapper objectMapper = new ObjectMapper().findAndRegisterModules();
 
     private Role customerRole;
@@ -117,6 +133,20 @@ class OfferLimitAndSplitApiTests {
                 .apply(springSecurity())
                 .build();
         webSocketEventBridge.clearCapturedEvents();
+
+        when(mapboxService.calculateMatrix(anyList(), anyDouble(), anyDouble())).thenAnswer(inv -> {
+            List<MapboxService.CoordinateOrigin> origins = inv.getArgument(0);
+            double destLat = inv.getArgument(1);
+            double destLng = inv.getArgument(2);
+            Map<UUID, MapboxService.RouteMetrics> result = new LinkedHashMap<>();
+            for (MapboxService.CoordinateOrigin o : origins) {
+                double dLatM = (o.latitude() - destLat) * 110600.0;
+                double dLngM = (o.longitude() - destLng) * 111320.0 * Math.cos(Math.toRadians(destLat));
+                double distM = Math.max(100.0, Math.hypot(dLatM, dLngM));
+                result.put(o.providerId(), new MapboxService.RouteMetrics(distM, Math.max(60, (int) (distM / 8.0))));
+            }
+            return result;
+        });
 
         customerRole = roleRepository.findByName("CUSTOMER").orElseGet(() -> {
             Role r = new Role();
@@ -138,6 +168,7 @@ class OfferLimitAndSplitApiTests {
         }
         createdBookingIds.clear();
         for (UUID providerId : createdProviderIds) {
+            jdbc.update("DELETE FROM provider_locations WHERE provider_id = ?", providerId);
             providerProfileRepository.deleteById(providerId);
         }
         createdProviderIds.clear();
@@ -151,7 +182,7 @@ class OfferLimitAndSplitApiTests {
         User u = new User();
         u.setFullName(fullName);
         u.setEmail("t1_" + UUID.randomUUID() + "@motofix.vn");
-        u.setPhone("09" + String.format("%08d", Math.abs(UUID.randomUUID().hashCode()) % 100000000));
+        u.setPhone("03" + String.format("%015d", UUID.randomUUID().getLeastSignificantBits() & 0x3FFFFFFFFFFFFL));
         u.setPasswordHash(passwordEncoder.encode("Password123@"));
         u.setStatus("active");
         u.setCurrentRole(currentRole);
@@ -172,6 +203,11 @@ class OfferLimitAndSplitApiTests {
         p.setApprovalStatus(ApprovalStatus.APPROVED);
         p.setActive(true);
         ProviderProfile saved = providerProfileRepository.save(p);
+        Timestamp now = Timestamp.from(Instant.now());
+        jdbc.update(
+                "INSERT INTO provider_locations(provider_id, latitude, longitude, accuracy_m, heading, speed_mps, recorded_at, updated_at) VALUES (?,?,?,?,?,?,?,?)",
+                saved.getId(), (double) saved.getBaseLat(), (double) saved.getBaseLng(), 10.0, 0.0, 0.0, now, now
+        );
         createdProviderIds.add(saved.getId());
         return saved;
     }
@@ -315,6 +351,20 @@ class OfferLimitAndSplitApiTests {
         toExpire.setExpiresAt(LocalDateTime.now().minusSeconds(10));
         bookingOfferRepository.save(toExpire);
         webSocketEventBridge.clearCapturedEvents();
+
+        when(mapboxService.calculateMatrix(anyList(), anyDouble(), anyDouble())).thenAnswer(inv -> {
+            List<MapboxService.CoordinateOrigin> origins = inv.getArgument(0);
+            double destLat = inv.getArgument(1);
+            double destLng = inv.getArgument(2);
+            Map<UUID, MapboxService.RouteMetrics> result = new LinkedHashMap<>();
+            for (MapboxService.CoordinateOrigin o : origins) {
+                double dLatM = (o.latitude() - destLat) * 110600.0;
+                double dLngM = (o.longitude() - destLng) * 111320.0 * Math.cos(Math.toRadians(destLat));
+                double distM = Math.max(100.0, Math.hypot(dLatM, dLngM));
+                result.put(o.providerId(), new MapboxService.RouteMetrics(distM, Math.max(60, (int) (distM / 8.0))));
+            }
+            return result;
+        });
         offerExpirationJob.expirePendingOffers();
 
         boolean expiredEventSent = webSocketEventBridge.getCapturedEvents().stream()
@@ -351,6 +401,20 @@ class OfferLimitAndSplitApiTests {
 
         // Khách A tạo đơn -> p1 và p2 đều nhận OFFER_NEW với snapshotUrl=/api/providers/incoming-offers
         webSocketEventBridge.clearCapturedEvents();
+
+        when(mapboxService.calculateMatrix(anyList(), anyDouble(), anyDouble())).thenAnswer(inv -> {
+            List<MapboxService.CoordinateOrigin> origins = inv.getArgument(0);
+            double destLat = inv.getArgument(1);
+            double destLng = inv.getArgument(2);
+            Map<UUID, MapboxService.RouteMetrics> result = new LinkedHashMap<>();
+            for (MapboxService.CoordinateOrigin o : origins) {
+                double dLatM = (o.latitude() - destLat) * 110600.0;
+                double dLngM = (o.longitude() - destLng) * 111320.0 * Math.cos(Math.toRadians(destLat));
+                double distM = Math.max(100.0, Math.hypot(dLatM, dLngM));
+                result.put(o.providerId(), new MapboxService.RouteMetrics(distM, Math.max(60, (int) (distM / 8.0))));
+            }
+            return result;
+        });
         BookingResponse bookingA = createBookingViaService(custA);
 
         List<BookingSyncApplicationEvent> p1NewEvents = webSocketEventBridge.getCapturedEvents().stream()
@@ -388,6 +452,20 @@ class OfferLimitAndSplitApiTests {
 
         // p1 đồng ý offer A -> p1 nhận OFFER_ACCEPTED trên kênh provider với snapshotUrl=/api/providers/accepted-offers
         webSocketEventBridge.clearCapturedEvents();
+
+        when(mapboxService.calculateMatrix(anyList(), anyDouble(), anyDouble())).thenAnswer(inv -> {
+            List<MapboxService.CoordinateOrigin> origins = inv.getArgument(0);
+            double destLat = inv.getArgument(1);
+            double destLng = inv.getArgument(2);
+            Map<UUID, MapboxService.RouteMetrics> result = new LinkedHashMap<>();
+            for (MapboxService.CoordinateOrigin o : origins) {
+                double dLatM = (o.latitude() - destLat) * 110600.0;
+                double dLngM = (o.longitude() - destLng) * 111320.0 * Math.cos(Math.toRadians(destLat));
+                double distM = Math.max(100.0, Math.hypot(dLatM, dLngM));
+                result.put(o.providerId(), new MapboxService.RouteMetrics(distM, Math.max(60, (int) (distM / 8.0))));
+            }
+            return result;
+        });
         offerService.accept(p1OfferAId,
                 new AcceptOfferRequest(BigDecimal.valueOf(120000), BigDecimal.valueOf(180000), 12, "Nhận đơn A"), p1User);
 
@@ -414,6 +492,20 @@ class OfferLimitAndSplitApiTests {
 
         // p1 từ chối offer B -> phát OFFER_DECLINED tới kênh provider -> incoming-offers rỗng
         webSocketEventBridge.clearCapturedEvents();
+
+        when(mapboxService.calculateMatrix(anyList(), anyDouble(), anyDouble())).thenAnswer(inv -> {
+            List<MapboxService.CoordinateOrigin> origins = inv.getArgument(0);
+            double destLat = inv.getArgument(1);
+            double destLng = inv.getArgument(2);
+            Map<UUID, MapboxService.RouteMetrics> result = new LinkedHashMap<>();
+            for (MapboxService.CoordinateOrigin o : origins) {
+                double dLatM = (o.latitude() - destLat) * 110600.0;
+                double dLngM = (o.longitude() - destLng) * 111320.0 * Math.cos(Math.toRadians(destLat));
+                double distM = Math.max(100.0, Math.hypot(dLatM, dLngM));
+                result.put(o.providerId(), new MapboxService.RouteMetrics(distM, Math.max(60, (int) (distM / 8.0))));
+            }
+            return result;
+        });
         offerService.reject(p1OfferBId, new DeclineOfferRequest("Không tiện đường"), p1User);
 
         BookingSyncApplicationEvent p1DeclinedWs = webSocketEventBridge.getCapturedEvents().stream()
@@ -433,6 +525,20 @@ class OfferLimitAndSplitApiTests {
                 new AcceptOfferRequest(BigDecimal.valueOf(110000), BigDecimal.valueOf(160000), 10, "Nhận đơn A"), p2User);
 
         webSocketEventBridge.clearCapturedEvents();
+
+        when(mapboxService.calculateMatrix(anyList(), anyDouble(), anyDouble())).thenAnswer(inv -> {
+            List<MapboxService.CoordinateOrigin> origins = inv.getArgument(0);
+            double destLat = inv.getArgument(1);
+            double destLng = inv.getArgument(2);
+            Map<UUID, MapboxService.RouteMetrics> result = new LinkedHashMap<>();
+            for (MapboxService.CoordinateOrigin o : origins) {
+                double dLatM = (o.latitude() - destLat) * 110600.0;
+                double dLngM = (o.longitude() - destLng) * 111320.0 * Math.cos(Math.toRadians(destLat));
+                double distM = Math.max(100.0, Math.hypot(dLatM, dLngM));
+                result.put(o.providerId(), new MapboxService.RouteMetrics(distM, Math.max(60, (int) (distM / 8.0))));
+            }
+            return result;
+        });
         bookingService.selectOffer(bookingA.id(), p2OfferAId, custA.getId());
 
         boolean p1ExpiredWs = webSocketEventBridge.getCapturedEvents().stream()
@@ -460,6 +566,20 @@ class OfferLimitAndSplitApiTests {
                 .andExpect(jsonPath("$", hasSize(1)));
 
         webSocketEventBridge.clearCapturedEvents();
+
+        when(mapboxService.calculateMatrix(anyList(), anyDouble(), anyDouble())).thenAnswer(inv -> {
+            List<MapboxService.CoordinateOrigin> origins = inv.getArgument(0);
+            double destLat = inv.getArgument(1);
+            double destLng = inv.getArgument(2);
+            Map<UUID, MapboxService.RouteMetrics> result = new LinkedHashMap<>();
+            for (MapboxService.CoordinateOrigin o : origins) {
+                double dLatM = (o.latitude() - destLat) * 110600.0;
+                double dLngM = (o.longitude() - destLng) * 111320.0 * Math.cos(Math.toRadians(destLat));
+                double distM = Math.max(100.0, Math.hypot(dLatM, dLngM));
+                result.put(o.providerId(), new MapboxService.RouteMetrics(distM, Math.max(60, (int) (distM / 8.0))));
+            }
+            return result;
+        });
         bookingService.cancelBooking(bookingB.id(), new CancelBookingRequest("Khách tự xử lý được"), custB);
 
         boolean p1CancelExpiredWs = webSocketEventBridge.getCapturedEvents().stream()

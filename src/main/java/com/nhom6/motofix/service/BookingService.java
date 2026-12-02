@@ -116,6 +116,7 @@ public class BookingService {
 
         // 3. Quét sơ bộ bằng PostGIS dựa trên GPS hiện tại (chỉ đọc, không giữ lock)
         LocalDateTime preScanNow = LocalDateTime.now(clock);
+        java.time.Instant preScanInstant = java.time.Instant.now(clock);
         double round1RadiusM = searchPolicy.radiusKm(1) * 1000.0;
         List<NearbyProviderView> candidates = providerProfileRepository.findNearbyEligibleProviders(
                 request.latitude(),
@@ -124,20 +125,13 @@ public class BookingService {
                 UUID.randomUUID(),
                 userId,
                 preScanNow,
-                preScanNow.minus(locationMaxAge),
+                preScanInstant.minus(locationMaxAge),
                 locationMaxAccuracyM
         );
 
         // 4. Gọi Mapbox Matrix API ngoài transaction/lock để xác minh khoảng cách đường bộ và ETA
-        java.util.Map<UUID, MapboxService.RouteMetrics> matrixMetrics = candidates.isEmpty()
-                ? java.util.Map.of()
-                : mapboxService.calculateMatrix(
-                        candidates.stream()
-                                .map(c -> new MapboxService.CoordinateOrigin(c.getId(), c.getLatitude(), c.getLongitude()))
-                                .toList(),
-                        request.latitude(),
-                        request.longitude()
-                );
+        java.util.Map<UUID, VerifiedCandidate> verifiedCandidates = verifyCandidatesWithMapboxOnce(
+                candidates, request.latitude(), request.longitude(), preScanInstant);
 
         // 5. Ghi dữ liệu trong transaction ngắn: khóa User, re-check điều kiện, lưu Booking và BookingOffer
         TransactionTemplate tx = new TransactionTemplate(transactionManager);
@@ -169,7 +163,7 @@ public class BookingService {
             booking.setLastSearchAt(now);
             var saved = bookingRepository.save(booking);
 
-            List<BookingOffer> savedOffers = dispatchVerifiedOffers(saved, candidates, matrixMetrics, round1RadiusM);
+            List<BookingOffer> savedOffers = dispatchVerifiedOffers(saved, candidates, verifiedCandidates, round1RadiusM);
             webSocketSyncService.notifyBookingStatusChanged(saved, SyncEventType.BOOKING_STATUS_CHANGED, user, "Đang tìm kiếm thợ cứu hộ gần bạn", null);
 
             Booking responseBooking = bookingRepository.findByIdWithDetails(saved.getId()).orElse(saved);
@@ -402,6 +396,7 @@ public class BookingService {
 
         // 2. PostGIS lọc sơ bộ bằng GPS hiện tại (không giữ lock)
         LocalDateTime preScanNow = LocalDateTime.now(clock);
+        java.time.Instant preScanInstant = java.time.Instant.now(clock);
         List<NearbyProviderView> candidates = providerProfileRepository.findNearbyEligibleProviders(
                 preCheck.getLatitude(),
                 preCheck.getLongitude(),
@@ -409,20 +404,13 @@ public class BookingService {
                 bookingId,
                 user.getId(),
                 preScanNow,
-                preScanNow.minus(locationMaxAge),
+                preScanInstant.minus(locationMaxAge),
                 locationMaxAccuracyM
         );
 
-        // 3. Gọi Mapbox Matrix API ngoài transaction/lock
-        java.util.Map<UUID, MapboxService.RouteMetrics> matrixMetrics = candidates.isEmpty()
-                ? java.util.Map.of()
-                : mapboxService.calculateMatrix(
-                        candidates.stream()
-                                .map(c -> new MapboxService.CoordinateOrigin(c.getId(), c.getLatitude(), c.getLongitude()))
-                                .toList(),
-                        preCheck.getLatitude(),
-                        preCheck.getLongitude()
-                );
+        // 3. Gọi Mapbox Matrix API ngoài transaction/lock (có xác minh lại tối đa 1 lần nếu GPS thay đổi)
+        java.util.Map<UUID, VerifiedCandidate> verifiedCandidates = verifyCandidatesWithMapboxOnce(
+                candidates, preCheck.getLatitude(), preCheck.getLongitude(), preScanInstant);
 
         // 4. Ghi dữ liệu trong transaction ngắn: khóa Booking, re-check trạng thái/lượt/GPS, lưu offer
         TransactionTemplate tx = new TransactionTemplate(transactionManager);
@@ -437,7 +425,7 @@ public class BookingService {
             booking.setLastSearchAt(now);
             bookingRepository.save(booking);
 
-            List<BookingOffer> newOffers = dispatchVerifiedOffers(booking, candidates, matrixMetrics, radiusM);
+            List<BookingOffer> newOffers = dispatchVerifiedOffers(booking, candidates, verifiedCandidates, radiusM);
 
             int totalProviders = (int) bookingOfferRepository.countDistinctProvidersByBookingId(bookingId);
 
@@ -794,9 +782,9 @@ public class BookingService {
         ProviderLocation loc = providerLocationRepository.findByProviderId(providerId)
                 .orElseThrow(() -> new ResourceNotFoundException("Chưa có dữ liệu GPS của thợ cho đơn này"));
 
-        LocalDateTime now = LocalDateTime.now(clock);
+        java.time.Instant nowInstant = java.time.Instant.now(clock);
         boolean stale = loc.getRecordedAt() == null
-                || loc.getRecordedAt().isBefore(now.minus(locationMaxAge))
+                || loc.getRecordedAt().isBefore(nowInstant.minus(locationMaxAge))
                 || loc.getAccuracyM() == null
                 || loc.getAccuracyM() > locationMaxAccuracyM;
 
@@ -808,8 +796,8 @@ public class BookingService {
                 loc.getAccuracyM(),
                 loc.getHeading(),
                 loc.getSpeedMps(),
-                loc.getRecordedAt(),
-                loc.getUpdatedAt(),
+                LocalDateTime.ofInstant(loc.getRecordedAt(), clock.getZone()),
+                LocalDateTime.ofInstant(loc.getUpdatedAt(), clock.getZone()),
                 stale,
                 stale ? "Vị trí GPS của thợ hiện không còn cập nhật" : null
         );
@@ -852,26 +840,86 @@ public class BookingService {
         ProviderLocation loc = providerLocationRepository.findByProviderId(booking.getProvider().getId())
                 .orElseThrow(() -> new BadRequestException("Thợ chưa cập nhật vị trí GPS để tính tuyến đường"));
 
-        LocalDateTime now = LocalDateTime.now(clock);
+        java.time.Instant nowInstant = java.time.Instant.now(clock);
         if (loc.getRecordedAt() == null
-                || loc.getRecordedAt().isBefore(now.minus(locationMaxAge))
+                || loc.getRecordedAt().isBefore(nowInstant.minus(locationMaxAge))
                 || loc.getAccuracyM() == null
                 || loc.getAccuracyM() > locationMaxAccuracyM) {
             throw new BadRequestException("Vị trí GPS của thợ đã hết hạn hoặc không đủ chính xác để tính tuyến đường");
         }
 
-        return bookingRouteService.getOrRefreshRoute(booking, loc);
+        return bookingRouteService.getRoute(booking, loc, user.getId());
+    }
+
+    private record VerifiedCandidate(MapboxService.RouteMetrics metrics, java.time.Instant verifiedRecordedAt) {}
+
+    /**
+     * Gọi Mapbox Matrix ngoài transaction; nếu có thợ đổi GPS trong lúc Mapbox đang phản hồi,
+     * xác minh lại tối đa 1 lần cho riêng nhóm thợ đó (không chấp nhận khoảng cách cũ chưa xác minh).
+     */
+    private java.util.Map<UUID, VerifiedCandidate> verifyCandidatesWithMapboxOnce(
+            List<NearbyProviderView> candidates,
+            double destLat,
+            double destLng,
+            java.time.Instant scanInstant
+    ) {
+        if (candidates == null || candidates.isEmpty()) {
+            return java.util.Map.of();
+        }
+        java.util.Map<UUID, MapboxService.RouteMetrics> firstMetrics = mapboxService.calculateMatrix(
+                candidates.stream()
+                        .map(c -> new MapboxService.CoordinateOrigin(c.getId(), c.getLatitude(), c.getLongitude()))
+                        .toList(),
+                destLat,
+                destLng
+        );
+
+        java.util.Map<UUID, VerifiedCandidate> verified = new java.util.HashMap<>();
+        List<UUID> candidateIds = new java.util.ArrayList<>();
+        java.util.Map<UUID, NearbyProviderView> candidateMap = new java.util.HashMap<>();
+        for (NearbyProviderView c : candidates) {
+            candidateIds.add(c.getId());
+            candidateMap.put(c.getId(), c);
+            MapboxService.RouteMetrics m = firstMetrics.get(c.getId());
+            if (m != null) {
+                verified.put(c.getId(), new VerifiedCandidate(m, c.getRecordedAt()));
+            }
+        }
+
+        // Kiểm tra xem có thợ nào vừa cập nhật GPS mới trong lúc Mapbox đang chạy không
+        List<ProviderLocation> latestFresh = providerLocationRepository.findFreshLocations(
+                candidateIds, scanInstant.minus(locationMaxAge), locationMaxAccuracyM);
+        List<MapboxService.CoordinateOrigin> changedOrigins = new java.util.ArrayList<>();
+        java.util.Map<UUID, java.time.Instant> changedRecordedAt = new java.util.HashMap<>();
+        for (ProviderLocation latest : latestFresh) {
+            NearbyProviderView old = candidateMap.get(latest.getProviderId());
+            if (old != null && old.getRecordedAt() != null && !latest.getRecordedAt().equals(old.getRecordedAt())) {
+                verified.remove(latest.getProviderId()); // Không dùng khoảng cách cũ chưa xác minh
+                changedOrigins.add(new MapboxService.CoordinateOrigin(
+                        latest.getProviderId(), latest.getLatitude(), latest.getLongitude()));
+                changedRecordedAt.put(latest.getProviderId(), latest.getRecordedAt());
+            }
+        }
+
+        if (!changedOrigins.isEmpty()) {
+            java.util.Map<UUID, MapboxService.RouteMetrics> reverified = mapboxService.calculateMatrix(
+                    changedOrigins, destLat, destLng);
+            for (var entry : reverified.entrySet()) {
+                verified.put(entry.getKey(), new VerifiedCandidate(entry.getValue(), changedRecordedAt.get(entry.getKey())));
+            }
+        }
+        return verified;
     }
 
     /**
      * Khóa bi quan hàng loạt theo thứ tự ID tăng dần (tránh deadlock), kiểm tra lại điều kiện thợ + GPS còn mới +
-     * khoảng cách đường bộ Mapbox nằm trong cả bán kính lượt tìm kiếm và bán kính phục vụ riêng của thợ,
+     * khớp thời điểm GPS đã xác minh Mapbox + khoảng cách đường bộ nằm trong cả bán kính lượt tìm kiếm và bán kính riêng,
      * kiểm tra giới hạn 10 PENDING, sau đó lưu BookingOffer theo lô.
      */
     private List<BookingOffer> dispatchVerifiedOffers(
             Booking booking,
             List<NearbyProviderView> candidates,
-            java.util.Map<UUID, MapboxService.RouteMetrics> matrixMetrics,
+            java.util.Map<UUID, VerifiedCandidate> verifiedCandidates,
             double roundRadiusM
     ) {
         if (candidates == null || candidates.isEmpty()) {
@@ -884,15 +932,17 @@ public class BookingService {
                 .sorted()
                 .toList();
 
-        // Khóa bi quan hàng loạt provider_profile theo thứ tự UUID tăng dần
-        providerProfileRepository.findAllByIdInWithLock(sortedProviderIds);
+        // Khóa bi quan hàng loạt provider_profile theo thứ tự UUID tăng dần (native FOR UPDATE tránh N+1 load User)
+        providerProfileRepository.lockProviderProfilesByIds(sortedProviderIds);
 
         LocalDateTime now = LocalDateTime.now(clock);
+        java.time.Instant nowInstant = java.time.Instant.now(clock);
         LocalDateTime expiresAt = now.plus(offerTtl);
         Set<UUID> eligibleIds = new java.util.HashSet<>(providerProfileRepository.findStillEligibleProviderIds(
                 sortedProviderIds, booking.getCustomer().getId()));
-        Set<UUID> freshGpsIds = new java.util.HashSet<>(providerLocationRepository.findFreshProviderIds(
-                sortedProviderIds, now.minus(locationMaxAge), locationMaxAccuracyM));
+        java.util.Map<UUID, ProviderLocation> freshLocations = providerLocationRepository.findFreshLocations(
+                        sortedProviderIds, nowInstant.minus(locationMaxAge), locationMaxAccuracyM).stream()
+                .collect(java.util.stream.Collectors.toMap(ProviderLocation::getProviderId, pl -> pl));
         java.util.Map<UUID, List<BookingOffer>> history = bookingOfferRepository
                 .findHistoryWithLock(booking.getId(), sortedProviderIds).stream()
                 .collect(java.util.stream.Collectors.groupingBy(o -> o.getProvider().getId()));
@@ -908,13 +958,16 @@ public class BookingService {
         Set<UUID> dispatched = new java.util.HashSet<>();
         for (NearbyProviderView candidate : candidates) {
             UUID providerId = candidate.getId();
-            if (!eligibleIds.contains(providerId) || !freshGpsIds.contains(providerId) || !dispatched.add(providerId)) {
+            ProviderLocation currentLoc = freshLocations.get(providerId);
+            VerifiedCandidate verified = verifiedCandidates.get(providerId);
+            if (!eligibleIds.contains(providerId) || currentLoc == null || verified == null || !dispatched.add(providerId)) {
                 continue;
             }
-            MapboxService.RouteMetrics metrics = matrixMetrics.get(providerId);
-            if (metrics == null) {
+            // Nếu GPS thay đổi lần nữa sau lượt xác minh lại -> bỏ qua, không chấp nhận khoảng cách chưa xác minh
+            if (verified.verifiedRecordedAt() != null && !verified.verifiedRecordedAt().equals(currentLoc.getRecordedAt())) {
                 continue;
             }
+            MapboxService.RouteMetrics metrics = verified.metrics();
             double maxAllowedM = candidate.getServiceRadiusKm() != null
                     ? Math.min(roundRadiusM, candidate.getServiceRadiusKm() * 1000.0)
                     : roundRadiusM;

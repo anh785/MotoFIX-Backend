@@ -1118,6 +1118,7 @@
 | | *Khi Chọn thợ:* | Thợ vừa nhận đơn khác | Toast "Thợ này vừa nhận một đơn cứu hộ khác, vui lòng chọn thợ khả dụng khác trong danh sách". |
 | | *Khi Duyệt quote:* | Quote đã bị sửa đổi / rollback | Toast "Báo giá này đã được cập nhật bởi thợ, đang tải phiên bản mới nhất..." và tự động gọi lại `GET /api/bookings/{id}/quotes`. |
 | | *Khi Đánh giá:* | Đã đánh giá hoặc quá 168 giờ | Toast thông báo "Đơn này đã được đánh giá hoặc đã hết hạn đánh giá 7 ngày". |
+| `429 Too Many Requests` | Vượt tần suất làm mới tuyến đường | Header `Retry-After` (giây) | Chờ hết số giây trong `Retry-After` trước khi gọi lại `GET /api/bookings/{id}/route`. |
 | `503 Service Unavailable` | Lỗi dịch vụ Mapbox | `"message": "..."` | Hiển thị thông báo dịch vụ bản đồ/định tuyến tạm thời gián đoạn và cho phép thử lại. |
 
 ---
@@ -1179,7 +1180,8 @@
   ```
 
 ### 13.4. Lấy tuyến đường & hướng dẫn navigation (`GET /api/bookings/{id}/route`)
-- **Role:** Thợ được phân công (từ `SELECTED_PROVIDER` hoặc `PROVIDER_EN_ROUTE`) hoặc Khách hàng chủ đơn (chỉ khi `PROVIDER_EN_ROUTE`). Tự động giới hạn tần suất gọi Directions API theo `BOOKING_ROUTE_REFRESH_INTERVAL` (mặc định 30s).
+- **Role:** Thợ được phân công (từ `SELECTED_PROVIDER` hoặc `PROVIDER_EN_ROUTE`) hoặc Khách hàng chủ đơn (chỉ khi `PROVIDER_EN_ROUTE`). Tự động giới hạn tần suất làm mới theo `(bookingId, userId)` mỗi `BOOKING_ROUTE_REFRESH_INTERVAL` (mặc định 30s) và gộp các request đồng thời đang bay (in-flight coalescing) để không gọi trùng Directions API. Backend không lưu cache kết quả tuyến đường đã hoàn tất.
+- **Lỗi `429 Too Many Requests`:** Trả về kèm header `Retry-After` (số giây cần chờ) nếu cùng một người dùng gọi lại trong khoảng thời gian cooldown.
 - **Response (`200 OK`):**
   ```json
   {

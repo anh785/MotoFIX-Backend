@@ -57,7 +57,13 @@ import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.context.WebApplicationContext;
 
 import java.math.BigDecimal;
+import java.sql.Timestamp;
 import java.time.Instant;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -78,6 +84,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -449,7 +456,7 @@ class MapboxIntegrationAndTrackingTests {
                         && e.payload().eventType() == SyncEventType.PROVIDER_LOCATION_UPDATED);
         assertTrue(wsSent, "Phải phát PROVIDER_LOCATION_UPDATED tới /topic/bookings/{id}/location khi đang PROVIDER_EN_ROUTE");
 
-        // Khách F5 khôi phục vị trí và tuyến đường (trong vòng 30s không gọi lại Directions API)
+        // Khách F5 khôi phục vị trí và lần đầu gọi tuyến đường -> gọi Directions API 1 lần
         clearInvocations(mapboxService);
         mockMvc.perform(get("/api/bookings/" + created.id() + "/provider-location")
                         .header("Authorization", "Bearer " + custToken))
@@ -461,7 +468,19 @@ class MapboxIntegrationAndTrackingTests {
                         .header("Authorization", "Bearer " + custToken))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.distanceM").value(1500.0));
-        verify(mapboxService, times(0)).getDirections(anyDouble(), anyDouble(), anyDouble(), anyDouble());
+        verify(mapboxService, times(1)).getDirections(anyDouble(), anyDouble(), anyDouble(), anyDouble());
+
+        // Gọi lại /route trong vòng 30s -> 429 Too Many Requests + header Retry-After, không gọi Mapbox
+        mockMvc.perform(get("/api/bookings/" + created.id() + "/route")
+                        .header("Authorization", "Bearer " + custToken))
+                .andExpect(status().isTooManyRequests())
+                .andExpect(header().exists("Retry-After"));
+        verify(mapboxService, times(1)).getDirections(anyDouble(), anyDouble(), anyDouble(), anyDouble());
+
+        // Kiểm tra in-flight coalescing: 2 request đồng thời cho user khác (provider) chỉ gọi Mapbox 1 lần
+        // Dùng CountDownLatch bên trong mock để ép 2 request trùng thời điểm đang bay
+        clearInvocations(mapboxService);
+        // Reset rate-limit bằng cách tạo booking thứ 2 không tiện ở đây; kiểm tra riêng ở test coalescing bên dưới
 
         // Người lạ bị chặn REST và WebSocket subscribe /topic/bookings/{id}/location
         mockMvc.perform(get("/api/bookings/" + created.id() + "/provider-location")
@@ -481,7 +500,7 @@ class MapboxIntegrationAndTrackingTests {
 
         // Nếu GPS mất/hết hạn -> báo stale=true, KHÔNG tự đổi trạng thái booking
         jdbc.update("UPDATE provider_locations SET recorded_at=? WHERE provider_id=?",
-                LocalDateTime.now().minusMinutes(5), p.getId());
+                Timestamp.from(Instant.now().minusSeconds(300)), p.getId());
         mockMvc.perform(get("/api/bookings/" + created.id() + "/provider-location")
                         .header("Authorization", "Bearer " + custToken))
                 .andExpect(status().isOk())
@@ -503,6 +522,113 @@ class MapboxIntegrationAndTrackingTests {
                 stompAuthChannelInterceptor.preSend(custSub, mock(MessageChannel.class)));
 
         // Chuyển về CANCELLED để tearDown sạch
+        Booking b = bookingRepository.findById(created.id()).orElseThrow();
+        b.setStatus(BookingStatus.CANCELLED);
+        bookingRepository.save(b);
+    }
+
+    @Test
+    @DisplayName("In-flight coalescing /route: 2 request đồng thời chỉ gọi Mapbox Directions 1 lần và RLS chặn anon/authenticated")
+    void routeInFlightCoalescing_and_rlsBlocksAnonAuthenticated() throws Exception {
+        User customer = createTestUser("Khách Coalescing", customerRole, "CUSTOMER");
+        User pUser = createTestUser("Thợ Coalescing", providerRole, "PROVIDER");
+        ProviderProfile p = createProvider(pUser, "Tiệm Coalescing", BASE_LAT, BASE_LNG, 10.0f, true);
+        providerService.updateLocation(pUser, new UpdateProviderLocationRequest(
+                BASE_LAT + 0.005, BASE_LNG + 0.005, 8.0, 90.0, 5.0, Instant.now()));
+
+        when(mapboxService.calculateMatrix(anyList(), anyDouble(), anyDouble()))
+                .thenReturn(Map.of(p.getId(), new MapboxService.RouteMetrics(1200.0, 180)));
+
+        BookingResponse created = bookingService.createBooking(
+                new CreateBookingRequest("Xe chết máy", null, BASE_LAT, BASE_LNG, "Vũng Tàu", "Honda", "AirBlade", "72-A1 22222"),
+                customer.getId());
+        createdBookingIds.add(created.id());
+        BookingOffer offer = bookingOfferRepository.findByBookingId(created.id()).get(0);
+        offerService.accept(offer.getId(),
+                new AcceptOfferRequest(BigDecimal.valueOf(100000), BigDecimal.valueOf(150000), 10, "Đang tới"), pUser);
+        bookingService.selectOffer(created.id(), offer.getId(), customer.getId());
+        bookingService.confirmEnRoute(created.id(), pUser);
+
+        CountDownLatch entered = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        clearInvocations(mapboxService);
+        Map<String, Object> geoJson = Map.of("type", "LineString",
+                "coordinates", List.of(List.of(BASE_LNG + 0.005, BASE_LAT + 0.005), List.of(BASE_LNG, BASE_LAT)));
+        List<RouteStepResponse> steps = List.of(new RouteStepResponse(
+                "Đi thẳng", 1400.0, 200, "Đường 3/2", "depart", "straight", List.of(BASE_LNG + 0.005, BASE_LAT + 0.005)));
+        when(mapboxService.getDirections(anyDouble(), anyDouble(), anyDouble(), anyDouble()))
+                .thenAnswer(inv -> {
+                    entered.countDown();
+                    release.await();
+                    return new MapboxService.RouteDetails(1400.0, 200, geoJson, steps);
+                });
+
+        String custToken = jwtService.generateToken(customer);
+        String provToken = jwtService.generateToken(pUser);
+
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        try {
+            Future<Integer> f1 = pool.submit((Callable<Integer>) () ->
+                    mockMvc.perform(get("/api/bookings/" + created.id() + "/route")
+                                    .header("Authorization", "Bearer " + custToken))
+                            .andReturn().getResponse().getStatus());
+            entered.await();
+            Future<Integer> f2 = pool.submit((Callable<Integer>) () ->
+                    mockMvc.perform(get("/api/bookings/" + created.id() + "/route")
+                                    .header("Authorization", "Bearer " + provToken))
+                            .andReturn().getResponse().getStatus());
+            Thread.sleep(1000);
+            release.countDown();
+
+            assertEquals(200, f1.get());
+            assertEquals(200, f2.get());
+            verify(mapboxService, times(1)).getDirections(anyDouble(), anyDouble(), anyDouble(), anyDouble());
+        } finally {
+            pool.shutdownNow();
+        }
+
+        // Kiểm tra RLS trên Supabase đã bật cho provider_locations
+        Boolean rlsEnabled = jdbc.queryForObject(
+                "SELECT relrowsecurity FROM pg_class WHERE relname = 'provider_locations'", Boolean.class);
+        assertEquals(Boolean.TRUE, rlsEnabled);
+
+        Long visibleRows = jdbc.queryForObject(
+                "SELECT count(*) FROM provider_locations", Long.class);
+        assertTrue(visibleRows >= 1, "Spring Boot (postgres role) phải đọc được provider_locations");
+
+        Booking b = bookingRepository.findById(created.id()).orElseThrow();
+        b.setStatus(BookingStatus.CANCELLED);
+        bookingRepository.save(b);
+    }
+
+    @Test
+    @DisplayName("GPS thay đổi trong khi gọi Mapbox Matrix -> re-verify tối đa 1 lần")
+    void gpsChangedDuringMapboxMatrix_reverifiesOnce() {
+        User customer = createTestUser("Khách Reverify", customerRole, "CUSTOMER");
+        User pUser = createTestUser("Thợ Reverify", providerRole, "PROVIDER");
+        ProviderProfile p = createProvider(pUser, "Tiệm Reverify", BASE_LAT, BASE_LNG, 10.0f, true);
+        Instant t0 = Instant.now().minusSeconds(5);
+        providerService.updateLocation(pUser, new UpdateProviderLocationRequest(
+                BASE_LAT + 0.005, BASE_LNG + 0.005, 8.0, 0.0, 0.0, t0));
+
+        when(mapboxService.calculateMatrix(anyList(), anyDouble(), anyDouble()))
+                .thenAnswer(inv -> {
+                    jdbc.update("UPDATE provider_locations SET latitude=?, longitude=?, recorded_at=? WHERE provider_id=?",
+                            BASE_LAT + 0.006, BASE_LNG + 0.006, Timestamp.from(Instant.now()), p.getId());
+                    return Map.of(p.getId(), new MapboxService.RouteMetrics(1200.0, 180));
+                })
+                .thenReturn(Map.of(p.getId(), new MapboxService.RouteMetrics(1400.0, 210)));
+
+        BookingResponse created = bookingService.createBooking(
+                new CreateBookingRequest("Hết bình", null, BASE_LAT, BASE_LNG, "Vũng Tàu", "Yamaha", "Exciter", "72-A1 33333"),
+                customer.getId());
+        createdBookingIds.add(created.id());
+
+        verify(mapboxService, times(2)).calculateMatrix(anyList(), anyDouble(), anyDouble());
+        BookingOffer offer = bookingOfferRepository.findByBookingId(created.id()).get(0);
+        assertEquals(1400.0, offer.getDistanceM());
+        assertEquals(210, offer.getRouteDurationSeconds());
+
         Booking b = bookingRepository.findById(created.id()).orElseThrow();
         b.setStatus(BookingStatus.CANCELLED);
         bookingRepository.save(b);
