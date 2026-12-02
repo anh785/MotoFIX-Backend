@@ -11,6 +11,7 @@ import com.nhom6.motofix.enums.OfferStatus;
 import com.nhom6.motofix.repository.*;
 import com.nhom6.motofix.security.JwtService;
 import com.nhom6.motofix.service.BookingService;
+import com.nhom6.motofix.service.MapboxService;
 import com.nhom6.motofix.service.OfferService;
 import com.nhom6.motofix.service.ProviderService;
 import org.junit.jupiter.api.BeforeEach;
@@ -19,19 +20,28 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.context.WebApplicationContext;
 
 import java.math.BigDecimal;
+import java.sql.Timestamp;
+import java.time.Instant;
 import java.time.LocalDateTime;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 import static org.hamcrest.Matchers.*;
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.anyDouble;
+import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -77,6 +87,12 @@ class OfferAndSearchWorkflowTests {
     @Autowired
     private JwtService jwtService;
 
+    @Autowired
+    private JdbcTemplate jdbc;
+
+    @MockitoBean
+    private MapboxService mapboxService;
+
     private final ObjectMapper objectMapper = new ObjectMapper().findAndRegisterModules();
 
     private User customer1;
@@ -103,6 +119,20 @@ class OfferAndSearchWorkflowTests {
                 .webAppContextSetup(webApplicationContext)
                 .apply(springSecurity())
                 .build();
+
+        when(mapboxService.calculateMatrix(anyList(), anyDouble(), anyDouble())).thenAnswer(inv -> {
+            List<MapboxService.CoordinateOrigin> origins = inv.getArgument(0);
+            double destLat = inv.getArgument(1);
+            double destLng = inv.getArgument(2);
+            Map<UUID, MapboxService.RouteMetrics> result = new LinkedHashMap<>();
+            for (MapboxService.CoordinateOrigin o : origins) {
+                double dLatM = (o.latitude() - destLat) * 110600.0;
+                double dLngM = (o.longitude() - destLng) * 111320.0 * Math.cos(Math.toRadians(destLat));
+                double distM = Math.max(100.0, Math.hypot(dLatM, dLngM));
+                result.put(o.providerId(), new MapboxService.RouteMetrics(distM, Math.max(60, (int) (distM / 8.0))));
+            }
+            return result;
+        });
 
         customerRole = roleRepository.findByName("CUSTOMER").orElseGet(() -> {
             Role r = new Role();
@@ -161,7 +191,13 @@ class OfferAndSearchWorkflowTests {
         p.setServiceRadiusKm(radiusKm);
         p.setApprovalStatus(ApprovalStatus.APPROVED);
         p.setActive(true);
-        return providerProfileRepository.save(p);
+        ProviderProfile saved = providerProfileRepository.saveAndFlush(p);
+        Timestamp now = Timestamp.from(Instant.now());
+        jdbc.update(
+                "INSERT INTO provider_locations(provider_id, latitude, longitude, accuracy_m, heading, speed_mps, recorded_at, updated_at) VALUES (?,?,?,?,?,?,?,?)",
+                saved.getId(), lat, lng, 10.0, 0.0, 0.0, now, now
+        );
+        return saved;
     }
 
     private Booking createSearchingBooking(User customer, double lat, double lng) {
