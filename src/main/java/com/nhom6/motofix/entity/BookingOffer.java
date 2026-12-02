@@ -41,6 +41,9 @@ public class BookingOffer {
     @Column(name = "distance_m")
     private Double distanceM;
 
+    @Column(name = "route_duration_seconds")
+    private Integer routeDurationSeconds;
+
     @ManyToOne(fetch = FetchType.LAZY, optional = false)
     @JoinColumn(name = "booking_id", nullable = false)
     private Booking booking;

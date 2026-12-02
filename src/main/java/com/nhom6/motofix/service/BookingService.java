@@ -5,13 +5,16 @@ import com.nhom6.motofix.dto.request.ConfirmPaymentRequest;
 import com.nhom6.motofix.dto.request.CreateBookingRequest;
 import com.nhom6.motofix.dto.request.SearchRoundRequest;
 import com.nhom6.motofix.dto.respond.BookingOfferSummaryResponse;
+import com.nhom6.motofix.dto.respond.BookingProviderLocationResponse;
 import com.nhom6.motofix.dto.respond.BookingResponse;
+import com.nhom6.motofix.dto.respond.BookingRouteResponse;
 import com.nhom6.motofix.dto.respond.IncomingOfferResponse;
 import com.nhom6.motofix.dto.respond.SearchRoundResponse;
 import com.nhom6.motofix.entity.Booking;
 import com.nhom6.motofix.entity.BookingMedia;
 import com.nhom6.motofix.entity.BookingOffer;
 import com.nhom6.motofix.entity.NearbyProviderView;
+import com.nhom6.motofix.entity.ProviderLocation;
 import com.nhom6.motofix.entity.ProviderProfile;
 import com.nhom6.motofix.entity.RepairQuote;
 import com.nhom6.motofix.entity.User;
@@ -26,6 +29,7 @@ import com.nhom6.motofix.exception.UnauthorizedException;
 import com.nhom6.motofix.mapper.BookingMapper;
 import com.nhom6.motofix.repository.BookingOfferRepository;
 import com.nhom6.motofix.repository.BookingRepository;
+import com.nhom6.motofix.repository.ProviderLocationRepository;
 import com.nhom6.motofix.repository.ProviderProfileRepository;
 import com.nhom6.motofix.repository.RepairQuoteRepository;
 import com.nhom6.motofix.repository.UserRepository;
@@ -38,7 +42,9 @@ import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.Duration;
 import java.time.LocalDateTime;
@@ -54,16 +60,26 @@ public class BookingService {
     private final BookingRepository bookingRepository;
     private final UserRepository userRepository;
     private final ProviderProfileRepository providerProfileRepository;
+    private final ProviderLocationRepository providerLocationRepository;
     private final BookingOfferRepository bookingOfferRepository;
     private final RepairQuoteRepository quoteRepository;
     private final WebSocketSyncService webSocketSyncService;
     private final BookingSearchPolicy searchPolicy;
+    private final MapboxService mapboxService;
+    private final BookingRouteService bookingRouteService;
+    private final PlatformTransactionManager transactionManager;
     private final EntityManager entityManager;
 
     private static final int OFFER_WRITE_BATCH_SIZE = 50;
 
     @Value("${booking.offer-ttl}")
     private Duration offerTtl;
+
+    @Value("${provider.location.max-age:120s}")
+    private Duration locationMaxAge;
+
+    @Value("${provider.location.max-accuracy-m:100.0}")
+    private double locationMaxAccuracyM;
 
     private java.time.Clock clock = java.time.Clock.systemDefaultZone();
 
@@ -74,13 +90,8 @@ public class BookingService {
         }
     }
 
-    @Transactional
     public BookingResponse createBooking(CreateBookingRequest request, UUID userId) {
-        // 1. Khóa bi quan hàng User để tuần tự hóa các yêu cầu tạo booking đồng thời từ cùng tài khoản
-        var user = userRepository.findByIdWithLock(userId)
-                .orElseThrow(() -> new ResourceNotFoundException("User not found"));
-
-        // 2. Kiểm tra tính hợp lệ của địa chỉ và tọa độ
+        // 1. Kiểm tra tính hợp lệ của địa chỉ và tọa độ (không giữ transaction/lock khi gọi Mapbox)
         if (request.address() == null || request.address().isBlank()) {
             throw new BadRequestException("Địa chỉ cứu hộ không được để trống");
         }
@@ -100,7 +111,73 @@ public class BookingService {
             throw new BadRequestException("Tối đa 10 tệp media cho một đơn cứu hộ");
         }
 
-        // 3. Giới hạn tối đa một đơn mở qua cả hai vai
+        // 2. Kiểm tra sơ bộ đơn mở trước khi gọi Mapbox
+        checkNoActiveBookingsForCreate(userId);
+
+        // 3. Quét sơ bộ bằng PostGIS dựa trên GPS hiện tại (chỉ đọc, không giữ lock)
+        LocalDateTime preScanNow = LocalDateTime.now(clock);
+        double round1RadiusM = searchPolicy.radiusKm(1) * 1000.0;
+        List<NearbyProviderView> candidates = providerProfileRepository.findNearbyEligibleProviders(
+                request.latitude(),
+                request.longitude(),
+                round1RadiusM,
+                UUID.randomUUID(),
+                userId,
+                preScanNow,
+                preScanNow.minus(locationMaxAge),
+                locationMaxAccuracyM
+        );
+
+        // 4. Gọi Mapbox Matrix API ngoài transaction/lock để xác minh khoảng cách đường bộ và ETA
+        java.util.Map<UUID, MapboxService.RouteMetrics> matrixMetrics = candidates.isEmpty()
+                ? java.util.Map.of()
+                : mapboxService.calculateMatrix(
+                        candidates.stream()
+                                .map(c -> new MapboxService.CoordinateOrigin(c.getId(), c.getLatitude(), c.getLongitude()))
+                                .toList(),
+                        request.latitude(),
+                        request.longitude()
+                );
+
+        // 5. Ghi dữ liệu trong transaction ngắn: khóa User, re-check điều kiện, lưu Booking và BookingOffer
+        TransactionTemplate tx = new TransactionTemplate(transactionManager);
+        return tx.execute(status -> {
+            var user = userRepository.findByIdWithLock(userId)
+                    .orElseThrow(() -> new ResourceNotFoundException("User not found"));
+
+            checkNoActiveBookingsForCreate(userId);
+
+            var booking = bookingMapper.toBooking(request);
+            booking.setCustomer(user);
+            booking.setStatus(BookingStatus.SEARCHING);
+            booking.setAddress(request.address());
+            booking.setVehicleBrand(request.vehicleBrand());
+            booking.setVehicleModel(request.vehicleModel());
+            booking.setVehicleLicensePlate(request.vehicleLicensePlate());
+
+            if (request.media() != null) {
+                request.media().forEach(item -> {
+                    var media = new BookingMedia();
+                    media.setUrl(item.url());
+                    media.setType(item.type());
+                    booking.addMedia(media);
+                });
+            }
+
+            LocalDateTime now = LocalDateTime.now(clock);
+            booking.setSearchRound(1);
+            booking.setLastSearchAt(now);
+            var saved = bookingRepository.save(booking);
+
+            List<BookingOffer> savedOffers = dispatchVerifiedOffers(saved, candidates, matrixMetrics, round1RadiusM);
+            webSocketSyncService.notifyBookingStatusChanged(saved, SyncEventType.BOOKING_STATUS_CHANGED, user, "Đang tìm kiếm thợ cứu hộ gần bạn", null);
+
+            Booking responseBooking = bookingRepository.findByIdWithDetails(saved.getId()).orElse(saved);
+            return bookingMapper.toBookingResponse(responseBooking, savedOffers.size());
+        });
+    }
+
+    private void checkNoActiveBookingsForCreate(UUID userId) {
         List<Booking> activeCustomerBookings = bookingRepository.findActiveBookingsByCustomerId(
                 userId, UserService.ACTIVE_CUSTOMER_STATUSES);
         if (!activeCustomerBookings.isEmpty()) {
@@ -124,36 +201,6 @@ public class BookingService {
                 );
             }
         });
-
-        // 4. Lưu bản chụp thông tin xe và địa chỉ cứu hộ cùng đơn
-        var booking = bookingMapper.toBooking(request);
-        booking.setCustomer(user);
-        booking.setStatus(BookingStatus.SEARCHING);
-        booking.setAddress(request.address());
-        booking.setVehicleBrand(request.vehicleBrand());
-        booking.setVehicleModel(request.vehicleModel());
-        booking.setVehicleLicensePlate(request.vehicleLicensePlate());
-
-        if (request.media() != null) {
-            request.media().forEach(item -> {
-                var media = new BookingMedia();
-                media.setUrl(item.url());
-                media.setType(item.type());
-                booking.addMedia(media);
-            });
-        }
-
-        LocalDateTime now = LocalDateTime.now(clock);
-        booking.setSearchRound(1);
-        booking.setLastSearchAt(now);
-        var saved = bookingRepository.save(booking);
-
-        // 5. Send to every eligible provider in the radius, within this transaction.
-        List<BookingOffer> savedOffers = dispatchOffersToEligibleProviders(saved);
-        webSocketSyncService.notifyBookingStatusChanged(saved, SyncEventType.BOOKING_STATUS_CHANGED, user, "Đang tìm kiếm thợ cứu hộ gần bạn", null);
-
-        Booking responseBooking = bookingRepository.findByIdWithDetails(saved.getId()).orElse(saved);
-        return bookingMapper.toBookingResponse(responseBooking, savedOffers.size());
     }
 
     /**
@@ -341,71 +388,97 @@ public class BookingService {
      * Customer-triggered search: 3 km -> 6 km -> 10 km.
      * POST /api/bookings/{id}/search-rounds
      */
-    @Transactional
     public SearchRoundResponse triggerSearchRound(UUID bookingId, SearchRoundRequest request, User user) {
-        // 1. Khóa bi quan booking để tuần tự hóa các yêu cầu tìm lại đồng thời (ví dụ 2 tab bấm cùng lúc)
-        Booking booking = bookingRepository.findByIdWithLock(bookingId)
+        // 1. Kiểm tra sơ bộ ngoài transaction/lock trước khi gọi Mapbox
+        Booking preCheck = bookingRepository.findByIdWithCustomerAndProvider(bookingId)
                 .orElseThrow(() -> new ResourceNotFoundException("Booking not found: " + bookingId));
 
+        validateSearchRoundPreconditions(preCheck, request, user);
+
+        int expectedCurrentRound = preCheck.getSearchRound() != null ? preCheck.getSearchRound() : 1;
+        int nextRound = expectedCurrentRound + 1;
+        double radiusKm = searchPolicy.radiusKm(nextRound);
+        double radiusM = radiusKm * 1000.0;
+
+        // 2. PostGIS lọc sơ bộ bằng GPS hiện tại (không giữ lock)
+        LocalDateTime preScanNow = LocalDateTime.now(clock);
+        List<NearbyProviderView> candidates = providerProfileRepository.findNearbyEligibleProviders(
+                preCheck.getLatitude(),
+                preCheck.getLongitude(),
+                radiusM,
+                bookingId,
+                user.getId(),
+                preScanNow,
+                preScanNow.minus(locationMaxAge),
+                locationMaxAccuracyM
+        );
+
+        // 3. Gọi Mapbox Matrix API ngoài transaction/lock
+        java.util.Map<UUID, MapboxService.RouteMetrics> matrixMetrics = candidates.isEmpty()
+                ? java.util.Map.of()
+                : mapboxService.calculateMatrix(
+                        candidates.stream()
+                                .map(c -> new MapboxService.CoordinateOrigin(c.getId(), c.getLatitude(), c.getLongitude()))
+                                .toList(),
+                        preCheck.getLatitude(),
+                        preCheck.getLongitude()
+                );
+
+        // 4. Ghi dữ liệu trong transaction ngắn: khóa Booking, re-check trạng thái/lượt/GPS, lưu offer
+        TransactionTemplate tx = new TransactionTemplate(transactionManager);
+        return tx.execute(status -> {
+            Booking booking = bookingRepository.findByIdWithLock(bookingId)
+                    .orElseThrow(() -> new ResourceNotFoundException("Booking not found: " + bookingId));
+
+            validateSearchRoundPreconditions(booking, new SearchRoundRequest(expectedCurrentRound), user);
+
+            LocalDateTime now = LocalDateTime.now(clock);
+            booking.setSearchRound(nextRound);
+            booking.setLastSearchAt(now);
+            bookingRepository.save(booking);
+
+            List<BookingOffer> newOffers = dispatchVerifiedOffers(booking, candidates, matrixMetrics, radiusM);
+
+            int totalProviders = (int) bookingOfferRepository.countDistinctProvidersByBookingId(bookingId);
+
+            String message = newOffers.isEmpty()
+                    ? "Không tìm thấy thợ khả dụng trong bán kính " + (int) radiusKm + " km"
+                    : "Đang tìm thợ trong bán kính " + (int) radiusKm + " km";
+
+            log.info("Triggered search round {} (radius {}m) for booking {}: dispatched {} offers, totalProviders={}",
+                    nextRound, radiusM, bookingId, newOffers.size(), totalProviders);
+
+            SearchRoundResponse response = new SearchRoundResponse(nextRound, radiusKm, newOffers.size(), totalProviders,
+                    message, nextRound, radiusKm, booking.getLastSearchAt(), searchPolicy.nextSearchAvailableAt(booking),
+                    searchPolicy.canSearchAgain(booking));
+            webSocketSyncService.notifySearchRoundUpdated(booking, response, user);
+
+            return response;
+        });
+    }
+
+    private void validateSearchRoundPreconditions(Booking booking, SearchRoundRequest request, User user) {
         if (!booking.getCustomer().getId().equals(user.getId())) {
             throw new AccessDeniedException("You do not have permission to trigger search rounds for this booking");
         }
-
         if (booking.getStatus() != BookingStatus.SEARCHING) {
             throw new ConflictException("Đơn không còn ở trạng thái tìm kiếm (SEARCHING)");
         }
-
         int currentRound = booking.getSearchRound() != null ? booking.getSearchRound() : 1;
-
-        // Chống gửi lặp cho cùng lượt
         if (request != null && request.expectedRound() != null && !request.expectedRound().equals(currentRound)) {
             throw new BadRequestException("Lượt tìm kiếm yêu cầu (" + request.expectedRound() + ") không khớp với lượt hiện tại (" + currentRound + ")");
         }
-
         if (currentRound >= 3) {
             throw new BadRequestException("Đã đạt giới hạn quét tối đa 10 km, không thể mở rộng thêm");
         }
-
-        // The wait starts with the round, even if no offers were dispatched.
         LocalDateTime now = LocalDateTime.now(clock);
         LocalDateTime nextSearchAt = searchPolicy.nextSearchAvailableAt(booking);
         if (nextSearchAt == null || now.isBefore(nextSearchAt)) {
             throw new ConflictException("Chưa đủ thời gian chờ mở rộng bán kính");
         }
-
-        // 3. Kiểm tra nếu còn offer ACCEPTED có thợ vẫn còn khả dụng
         if (searchPolicy.hasSelectableAccepted(booking)) {
             throw new ConflictException("Đang có thợ đồng ý nhận yêu cầu, bạn có thể chọn thợ này");
         }
-
-        // 4. Never search beyond round 3 / 10 km.
-        int nextRound = currentRound + 1;
-        double radiusKm = searchPolicy.radiusKm(nextRound);
-        double radiusM = radiusKm * 1000.0;
-
-        // Ghi nhận lượt mới vào database kể cả khi tìm thấy 0 thợ
-        booking.setSearchRound(nextRound);
-        booking.setLastSearchAt(now);
-        bookingRepository.save(booking);
-
-        // 5. Search the entire new radius, including providers invited before.
-        List<BookingOffer> newOffers = dispatchOffersToEligibleProviders(booking);
-
-        int totalProviders = (int) bookingOfferRepository.countDistinctProvidersByBookingId(bookingId);
-
-        String message = newOffers.isEmpty()
-                ? "Không tìm thấy thợ khả dụng trong bán kính " + (int) radiusKm + " km"
-                : "Đang tìm thợ trong bán kính " + (int) radiusKm + " km";
-
-        log.info("Triggered search round {} (radius {}m) for booking {}: dispatched {} offers, totalProviders={}",
-                nextRound, radiusM, bookingId, newOffers.size(), totalProviders);
-
-        SearchRoundResponse response = new SearchRoundResponse(nextRound, radiusKm, newOffers.size(), totalProviders,
-                message, nextRound, radiusKm, booking.getLastSearchAt(), searchPolicy.nextSearchAvailableAt(booking),
-                searchPolicy.canSearchAgain(booking));
-        webSocketSyncService.notifySearchRoundUpdated(booking, response, user);
-
-        return response;
     }
 
     @Transactional
@@ -456,6 +529,7 @@ public class BookingService {
 
         booking.setStatus(BookingStatus.INSPECTING);
         Booking saved = bookingRepository.save(booking);
+        bookingRouteService.evict(bookingId);
         log.info("Provider {} arrived at location for booking {}", user.getId(), bookingId);
 
         webSocketSyncService.notifyBookingStatusChanged(
@@ -626,6 +700,7 @@ public class BookingService {
         // Chuyển trạng thái Booking sang CANCELLED
         booking.setStatus(BookingStatus.CANCELLED);
         Booking saved = bookingRepository.saveAndFlush(booking);
+        bookingRouteService.evict(bookingId);
 
         // Lấy danh sách offer đang mở (PENDING/ACCEPTED) trước khi expire để thông báo cho thợ
         List<BookingOffer> activeOffers = bookingOfferRepository.findActiveOffersByBookingId(
@@ -691,31 +766,133 @@ public class BookingService {
     }
 
     /**
-     * Khóa bi quan hàng loạt theo thứ tự ID tăng dần (tránh deadlock) và kiểm tra lại số offer PENDING còn hiệu lực (< 10)
-     * bằng 1 truy vấn GROUP BY duy nhất trước khi lưu BookingOffer theo lô.
+     * Khách hàng (hoặc thợ được phân công) lấy GPS mới nhất của thợ khi đơn đang ở PROVIDER_EN_ROUTE.
      */
-    private List<BookingOffer> dispatchOffersToEligibleProviders(
-            Booking booking
+    @Transactional(readOnly = true)
+    public BookingProviderLocationResponse getProviderLocation(UUID bookingId, User user) {
+        Booking booking = bookingRepository.findByIdWithCustomerAndProvider(bookingId)
+                .orElseThrow(() -> new ResourceNotFoundException("Booking not found: " + bookingId));
+
+        boolean isCustomer = booking.getCustomer() != null && booking.getCustomer().getId().equals(user.getId());
+        boolean isAssignedProvider = booking.getProvider() != null
+                && booking.getProvider().getUser() != null
+                && booking.getProvider().getUser().getId().equals(user.getId());
+
+        if (!isCustomer && !isAssignedProvider) {
+            throw new AccessDeniedException("You do not have permission to view provider location for this booking");
+        }
+
+        if (booking.getStatus() != BookingStatus.PROVIDER_EN_ROUTE) {
+            throw new ConflictException("Chỉ có thể theo dõi vị trí thợ khi đơn đang ở trạng thái PROVIDER_EN_ROUTE");
+        }
+
+        if (booking.getProvider() == null) {
+            throw new ResourceNotFoundException("Booking does not have an assigned provider");
+        }
+
+        UUID providerId = booking.getProvider().getId();
+        ProviderLocation loc = providerLocationRepository.findByProviderId(providerId)
+                .orElseThrow(() -> new ResourceNotFoundException("Chưa có dữ liệu GPS của thợ cho đơn này"));
+
+        LocalDateTime now = LocalDateTime.now(clock);
+        boolean stale = loc.getRecordedAt() == null
+                || loc.getRecordedAt().isBefore(now.minus(locationMaxAge))
+                || loc.getAccuracyM() == null
+                || loc.getAccuracyM() > locationMaxAccuracyM;
+
+        return new BookingProviderLocationResponse(
+                booking.getId(),
+                providerId,
+                loc.getLatitude(),
+                loc.getLongitude(),
+                loc.getAccuracyM(),
+                loc.getHeading(),
+                loc.getSpeedMps(),
+                loc.getRecordedAt(),
+                loc.getUpdatedAt(),
+                stale,
+                stale ? "Vị trí GPS của thợ hiện không còn cập nhật" : null
+        );
+    }
+
+    /**
+     * Lấy tuyến đường Mapbox Directions từ vị trí GPS mới nhất của thợ tới điểm cứu hộ cố định trong booking.
+     * Thợ được chọn có thể gọi từ SELECTED_PROVIDER/PROVIDER_EN_ROUTE; khách chỉ xem được khi PROVIDER_EN_ROUTE.
+     */
+    public BookingRouteResponse getBookingRoute(UUID bookingId, User user) {
+        Booking booking = bookingRepository.findByIdWithCustomerAndProvider(bookingId)
+                .orElseThrow(() -> new ResourceNotFoundException("Booking not found: " + bookingId));
+
+        boolean isCustomer = booking.getCustomer() != null && booking.getCustomer().getId().equals(user.getId());
+        boolean isAssignedProvider = booking.getProvider() != null
+                && booking.getProvider().getUser() != null
+                && booking.getProvider().getUser().getId().equals(user.getId());
+
+        if (!isCustomer && !isAssignedProvider) {
+            throw new AccessDeniedException("You do not have permission to view route for this booking");
+        }
+
+        BookingStatus st = booking.getStatus();
+        if (isAssignedProvider) {
+            if (st != BookingStatus.SELECTED_PROVIDER
+                    && st != BookingStatus.PROVIDER_SELECTED
+                    && st != BookingStatus.PROVIDER_EN_ROUTE) {
+                throw new ConflictException("Chỉ có thể lấy tuyến đường khi đã được chọn hoặc đang di chuyển đến khách");
+            }
+        } else {
+            if (st != BookingStatus.PROVIDER_EN_ROUTE) {
+                throw new ConflictException("Khách hàng chỉ có thể xem tuyến đường khi thợ đang di chuyển (PROVIDER_EN_ROUTE)");
+            }
+        }
+
+        if (booking.getProvider() == null) {
+            throw new ResourceNotFoundException("Booking does not have an assigned provider");
+        }
+
+        ProviderLocation loc = providerLocationRepository.findByProviderId(booking.getProvider().getId())
+                .orElseThrow(() -> new BadRequestException("Thợ chưa cập nhật vị trí GPS để tính tuyến đường"));
+
+        LocalDateTime now = LocalDateTime.now(clock);
+        if (loc.getRecordedAt() == null
+                || loc.getRecordedAt().isBefore(now.minus(locationMaxAge))
+                || loc.getAccuracyM() == null
+                || loc.getAccuracyM() > locationMaxAccuracyM) {
+            throw new BadRequestException("Vị trí GPS của thợ đã hết hạn hoặc không đủ chính xác để tính tuyến đường");
+        }
+
+        return bookingRouteService.getOrRefreshRoute(booking, loc);
+    }
+
+    /**
+     * Khóa bi quan hàng loạt theo thứ tự ID tăng dần (tránh deadlock), kiểm tra lại điều kiện thợ + GPS còn mới +
+     * khoảng cách đường bộ Mapbox nằm trong cả bán kính lượt tìm kiếm và bán kính phục vụ riêng của thợ,
+     * kiểm tra giới hạn 10 PENDING, sau đó lưu BookingOffer theo lô.
+     */
+    private List<BookingOffer> dispatchVerifiedOffers(
+            Booking booking,
+            List<NearbyProviderView> candidates,
+            java.util.Map<UUID, MapboxService.RouteMetrics> matrixMetrics,
+            double roundRadiusM
     ) {
-        // Exactly one spatial query per round. Lock rows in database UUID order,
-        // matching the order used by other distribution transactions.
-        List<NearbyProviderView> candidates = providerProfileRepository.findNearbyEligibleProviders(
-                booking.getLatitude(), booking.getLongitude(), searchPolicy.radiusKm(booking) * 1000.0,
-                booking.getId(), booking.getCustomer().getId(), LocalDateTime.now(clock));
-        if (candidates.isEmpty()) {
+        if (candidates == null || candidates.isEmpty()) {
             return List.of();
         }
 
         List<UUID> sortedProviderIds = candidates.stream()
                 .map(NearbyProviderView::getId)
                 .distinct()
+                .sorted()
                 .toList();
+
+        // Khóa bi quan hàng loạt provider_profile theo thứ tự UUID tăng dần
+        providerProfileRepository.findAllByIdInWithLock(sortedProviderIds);
 
         LocalDateTime now = LocalDateTime.now(clock);
         LocalDateTime expiresAt = now.plus(offerTtl);
-        // Eligibility may have changed while waiting for the provider locks.
         Set<UUID> eligibleIds = new java.util.HashSet<>(providerProfileRepository.findStillEligibleProviderIds(
                 sortedProviderIds, booking.getCustomer().getId()));
+        Set<UUID> freshGpsIds = new java.util.HashSet<>(providerLocationRepository.findFreshProviderIds(
+                sortedProviderIds, now.minus(locationMaxAge), locationMaxAccuracyM));
         java.util.Map<UUID, List<BookingOffer>> history = bookingOfferRepository
                 .findHistoryWithLock(booking.getId(), sortedProviderIds).stream()
                 .collect(java.util.stream.Collectors.groupingBy(o -> o.getProvider().getId()));
@@ -730,10 +907,22 @@ public class BookingService {
         List<BookingOffer> expiredOffers = new java.util.ArrayList<>();
         Set<UUID> dispatched = new java.util.HashSet<>();
         for (NearbyProviderView candidate : candidates) {
-            if (!eligibleIds.contains(candidate.getId()) || !dispatched.add(candidate.getId())) {
+            UUID providerId = candidate.getId();
+            if (!eligibleIds.contains(providerId) || !freshGpsIds.contains(providerId) || !dispatched.add(providerId)) {
                 continue;
             }
-            List<BookingOffer> previous = history.getOrDefault(candidate.getId(), List.of());
+            MapboxService.RouteMetrics metrics = matrixMetrics.get(providerId);
+            if (metrics == null) {
+                continue;
+            }
+            double maxAllowedM = candidate.getServiceRadiusKm() != null
+                    ? Math.min(roundRadiusM, candidate.getServiceRadiusKm() * 1000.0)
+                    : roundRadiusM;
+            if (metrics.distanceM() > maxAllowedM) {
+                continue;
+            }
+
+            List<BookingOffer> previous = history.getOrDefault(providerId, List.of());
             if (previous.stream().anyMatch(o -> o.getStatus() == OfferStatus.DECLINED
                     || o.getStatus() == OfferStatus.ACCEPTED)) {
                 continue;
@@ -750,24 +939,25 @@ public class BookingService {
             }
             if (livePending != null) {
                 livePending.setExpiresAt(expiresAt);
+                livePending.setDistanceM(metrics.distanceM());
+                livePending.setRouteDurationSeconds(metrics.durationSeconds());
                 refreshedOffers.add(livePending);
                 continue; // Reset does not consume another slot, including at 10 PENDING.
             }
-            long currentPending = pendingCountMap.getOrDefault(candidate.getId(), 0L);
+            long currentPending = pendingCountMap.getOrDefault(providerId, 0L);
             if (currentPending >= 10) {
                 continue;
             }
             BookingOffer offer = new BookingOffer();
             offer.setBooking(booking);
-            offer.setProvider(entityManager.getReference(ProviderProfile.class, candidate.getId()));
+            offer.setProvider(entityManager.getReference(ProviderProfile.class, providerId));
             offer.setStatus(OfferStatus.PENDING);
-            offer.setDistanceM(candidate.getDistanceM());
+            offer.setDistanceM(metrics.distanceM());
+            offer.setRouteDurationSeconds(metrics.durationSeconds());
             offer.setExpiresAt(expiresAt);
             offersToSave.add(offer);
         }
 
-        // Batch inserts and dirty-checked TTL/status updates only for this session's
-        // distribution work. Batch size is not a limit on the number of recipients.
         Session session = entityManager.unwrap(Session.class);
         Integer previousBatchSize = session.getJdbcBatchSize();
         List<BookingOffer> savedOffers;
@@ -780,8 +970,6 @@ public class BookingService {
         }
         for (BookingOffer o : expiredOffers) {
             webSocketSyncService.notifyOfferExpired(o.getProvider().getId(), o.getId(), booking.getId());
-            // Expiring PENDING does not change accepted availability. The round's
-            // final SEARCH_ROUND_UPDATED below supplies the actual dispatch totals.
             webSocketSyncService.notifyPendingOfferExpiredForBooking(booking.getId(), o.getId(), o.getProvider().getId());
         }
         for (BookingOffer o : savedOffers) {

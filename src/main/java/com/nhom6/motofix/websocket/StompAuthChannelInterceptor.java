@@ -173,6 +173,12 @@ public class StompAuthChannelInterceptor implements ChannelInterceptor {
                     log.warn("Access denied for user {} subscribing to chat on SEARCHING booking {}", user.getId(), bookingId);
                     throw new AccessDeniedException("Chat is not available while booking is in SEARCHING status");
                 }
+
+                // Nếu đăng ký kênh theo dõi vị trí (/topic/bookings/{id}/location): Chỉ mở khi thợ đang di chuyển (PROVIDER_EN_ROUTE)
+                if ("/location".equalsIgnoreCase(subPath) && booking.getStatus() != com.nhom6.motofix.enums.BookingStatus.PROVIDER_EN_ROUTE) {
+                    log.warn("Access denied for user {} subscribing to location on booking {} in status {}", user.getId(), bookingId, booking.getStatus());
+                    throw new AccessDeniedException("Location tracking is only available when provider is en-route");
+                }
             } else {
                 log.warn("Booking not found for user {} subscribing to topic {}", user.getId(), destination);
                 throw new AccessDeniedException("Booking not found for topic " + destination);

@@ -318,4 +318,28 @@ public class WebSocketSyncService {
         );
         eventPublisher.publishEvent(new BookingSyncApplicationEvent(dest, payload));
     }
+
+    /**
+     * Phát vị trí GPS mới nhất của thợ được chọn khi đơn đang ở trạng thái PROVIDER_EN_ROUTE.
+     * Destination: /topic/bookings/{bookingId}/location
+     */
+    public void notifyProviderLocationUpdated(
+            Booking booking,
+            com.nhom6.motofix.dto.respond.BookingProviderLocationResponse locationData,
+            UUID providerUserId
+    ) {
+        if (booking == null || locationData == null) return;
+        String dest = "/topic/bookings/" + booking.getId() + "/location";
+        SyncEventPayload payload = SyncEventPayload.of(
+                SyncEventType.PROVIDER_LOCATION_UPDATED,
+                booking.getId(),
+                booking.getStatus(),
+                null,
+                providerUserId,
+                "Cập nhật vị trí thợ sửa xe",
+                locationData,
+                "/api/bookings/" + booking.getId() + "/provider-location"
+        );
+        eventPublisher.publishEvent(new BookingSyncApplicationEvent(dest, payload));
+    }
 }

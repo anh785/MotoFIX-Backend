@@ -1118,4 +1118,97 @@
 | | *Khi Chọn thợ:* | Thợ vừa nhận đơn khác | Toast "Thợ này vừa nhận một đơn cứu hộ khác, vui lòng chọn thợ khả dụng khác trong danh sách". |
 | | *Khi Duyệt quote:* | Quote đã bị sửa đổi / rollback | Toast "Báo giá này đã được cập nhật bởi thợ, đang tải phiên bản mới nhất..." và tự động gọi lại `GET /api/bookings/{id}/quotes`. |
 | | *Khi Đánh giá:* | Đã đánh giá hoặc quá 168 giờ | Toast thông báo "Đơn này đã được đánh giá hoặc đã hết hạn đánh giá 7 ngày". |
+| `503 Service Unavailable` | Lỗi dịch vụ Mapbox | `"message": "..."` | Hiển thị thông báo dịch vụ bản đồ/định tuyến tạm thời gián đoạn và cho phép thử lại. |
+
+---
+
+## 13. Nhóm 13: Mapbox Routing, GPS & Theo dõi hành trình
+
+### 13.1. Thợ cập nhật GPS hiện tại (`PUT /api/providers/me/location`)
+- **Role:** `PROVIDER` (hồ sơ đã `APPROVED`, cho phép gửi khi chưa bật online).
+- **Request:**
+  ```json
+  {
+    "latitude": 10.775123,
+    "longitude": 106.701234,
+    "accuracyM": 8.5,
+    "heading": 90.0,
+    "speedMps": 5.2,
+    "recordedAt": "2026-12-01T08:21:00Z"
+  }
+  ```
+- **Response (`200 OK`):**
+  ```json
+  {
+    "providerId": "9fa85f64-5717-4562-b3fc-2c963f66afa8",
+    "latitude": 10.775123,
+    "longitude": 106.701234,
+    "accuracyM": 8.5,
+    "heading": 90.0,
+    "speedMps": 5.2,
+    "recordedAt": "2026-12-01T15:21:00",
+    "updatedAt": "2026-12-01T15:21:01",
+    "stale": false,
+    "updated": true
+  }
+  ```
+- **Quy ước:** Nếu `recordedAt` cũ hơn hoặc trùng bản ghi hiện tại thì không ghi đè (`"updated": false`). Khi thợ bật online (`PATCH /api/providers/me/active` với `isActive=true`), bắt buộc phải có GPS còn mới (`<= PROVIDER_LOCATION_MAX_AGE`, mặc định 120s) và chính xác (`<= PROVIDER_LOCATION_MAX_ACCURACY_M`, mặc định 100m).
+
+### 13.2. Cập nhật trường `routeDurationSeconds` trên Offer
+- Các API `GET /api/providers/incoming-offers`, `GET /api/providers/accepted-offers`, `GET /api/bookings/{id}/offers` và WebSocket `OFFER_NEW`, `OFFER_REFRESHED`, `OFFER_ACCEPTED` trả thêm:
+  - `distanceM`: Khoảng cách đường bộ (mét) do Mapbox tính.
+  - `routeDurationSeconds`: Thời gian di chuyển dự kiến (giây) do Mapbox tính (`null` đối với offer cũ).
+  - `estimatedArrivalMinutes` vẫn là giá trị thợ tự nhập khi chấp nhận offer.
+
+### 13.3. Khách hàng lấy vị trí thợ đang di chuyển (`GET /api/bookings/{id}/provider-location`)
+- **Role:** Khách hàng chủ đơn hoặc thợ được phân công. Chỉ khả dụng ở trạng thái `PROVIDER_EN_ROUTE` (`409 Conflict` ở các trạng thái khác).
+- **Response (`200 OK`):**
+  ```json
+  {
+    "bookingId": "3fa85f64-5717-4562-b3fc-2c963f66afa6",
+    "providerId": "9fa85f64-5717-4562-b3fc-2c963f66afa8",
+    "latitude": 10.775123,
+    "longitude": 106.701234,
+    "accuracyM": 8.5,
+    "heading": 90.0,
+    "speedMps": 5.2,
+    "recordedAt": "2026-12-01T15:21:00",
+    "updatedAt": "2026-12-01T15:21:01",
+    "stale": false
+  }
+  ```
+
+### 13.4. Lấy tuyến đường & hướng dẫn navigation (`GET /api/bookings/{id}/route`)
+- **Role:** Thợ được phân công (từ `SELECTED_PROVIDER` hoặc `PROVIDER_EN_ROUTE`) hoặc Khách hàng chủ đơn (chỉ khi `PROVIDER_EN_ROUTE`). Tự động giới hạn tần suất gọi Directions API theo `BOOKING_ROUTE_REFRESH_INTERVAL` (mặc định 30s).
+- **Response (`200 OK`):**
+  ```json
+  {
+    "bookingId": "3fa85f64-5717-4562-b3fc-2c963f66afa6",
+    "distanceM": 1500.0,
+    "durationSeconds": 210,
+    "estimatedArrivalMinutes": 4,
+    "geometry": {
+      "type": "LineString",
+      "coordinates": [[106.701234, 10.775123], [106.705, 10.778]]
+    },
+    "steps": [
+      {
+        "instruction": "Rẽ phải vào Lê Lợi",
+        "distanceM": 500.0,
+        "durationSeconds": 60,
+        "name": "Lê Lợi",
+        "maneuverType": "turn",
+        "maneuverModifier": "right",
+        "location": [106.702, 10.776]
+      }
+    ],
+    "calculatedAt": "2026-12-01T15:21:05",
+    "originRecordedAt": "2026-12-01T15:21:00"
+  }
+  ```
+
+### 13.5. WebSocket theo dõi vị trí (`/topic/bookings/{bookingId}/location`)
+- **Phân quyền SUBSCRIBE:** Chỉ Khách hàng chủ đơn hoặc Thợ được phân công, và chỉ khi booking ở trạng thái `PROVIDER_EN_ROUTE`.
+- **Event:** `PROVIDER_LOCATION_UPDATED` (phát sau khi lưu GPS thành công, `data` có cấu trúc giống `GET /api/bookings/{id}/provider-location`).
+
 

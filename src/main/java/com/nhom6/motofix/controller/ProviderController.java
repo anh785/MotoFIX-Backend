@@ -2,8 +2,10 @@ package com.nhom6.motofix.controller;
 
 import com.nhom6.motofix.dto.request.ProviderActiveRequest;
 import com.nhom6.motofix.dto.request.ProviderProfileRequest;
+import com.nhom6.motofix.dto.request.UpdateProviderLocationRequest;
 import com.nhom6.motofix.dto.respond.BookingResponse;
 import com.nhom6.motofix.dto.respond.IncomingOfferResponse;
+import com.nhom6.motofix.dto.respond.ProviderLocationResponse;
 import com.nhom6.motofix.dto.respond.ProviderProfileResponse;
 import com.nhom6.motofix.dto.respond.PublicProviderProfileResponse;
 import com.nhom6.motofix.dto.respond.ProviderRevenueResponse;
@@ -74,6 +76,15 @@ public class ProviderController {
             @RequestBody @Valid ProviderActiveRequest request
     ) {
         return ResponseEntity.ok(providerService.updateActiveStatus(user, request));
+    }
+
+    @PutMapping("/me/location")
+    @PreAuthorize("hasRole('PROVIDER')")
+    public ResponseEntity<ProviderLocationResponse> updateLocation(
+            @AuthenticationPrincipal User user,
+            @RequestBody @Valid UpdateProviderLocationRequest request
+    ) {
+        return ResponseEntity.ok(providerService.updateLocation(user, request));
     }
 
     @GetMapping("/bookings")

@@ -2,13 +2,17 @@ package com.nhom6.motofix.service;
 
 import com.nhom6.motofix.dto.request.ProviderActiveRequest;
 import com.nhom6.motofix.dto.request.ProviderProfileRequest;
+import com.nhom6.motofix.dto.request.UpdateProviderLocationRequest;
+import com.nhom6.motofix.dto.respond.BookingProviderLocationResponse;
 import com.nhom6.motofix.dto.respond.BookingResponse;
 import com.nhom6.motofix.dto.respond.IncomingOfferResponse;
+import com.nhom6.motofix.dto.respond.ProviderLocationResponse;
 import com.nhom6.motofix.dto.respond.ProviderProfileResponse;
 import com.nhom6.motofix.dto.respond.PublicProviderProfileResponse;
 import com.nhom6.motofix.dto.respond.ProviderRevenueResponse;
 import com.nhom6.motofix.entity.Booking;
 import com.nhom6.motofix.entity.BookingOffer;
+import com.nhom6.motofix.entity.ProviderLocation;
 import com.nhom6.motofix.entity.ProviderProfile;
 import com.nhom6.motofix.entity.RepairQuote;
 import com.nhom6.motofix.entity.User;
@@ -23,10 +27,12 @@ import com.nhom6.motofix.mapper.BookingMapper;
 import com.nhom6.motofix.mapper.ProviderProfileMapper;
 import com.nhom6.motofix.repository.BookingOfferRepository;
 import com.nhom6.motofix.repository.BookingRepository;
+import com.nhom6.motofix.repository.ProviderLocationRepository;
 import com.nhom6.motofix.repository.ProviderProfileRepository;
 import com.nhom6.motofix.repository.RoleRepository;
 import com.nhom6.motofix.repository.UserRepository;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.http.HttpStatus;
@@ -36,6 +42,7 @@ import org.springframework.web.server.ResponseStatusException;
 
 import java.math.BigDecimal;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
@@ -59,6 +66,7 @@ public class ProviderService {
     );
 
     private final ProviderProfileRepository providerProfileRepository;
+    private final ProviderLocationRepository providerLocationRepository;
     private final ProviderProfileMapper providerProfileMapper;
     private final BookingOfferRepository bookingOfferRepository;
     private final BookingRepository bookingRepository;
@@ -66,6 +74,12 @@ public class ProviderService {
     private final UserRepository userRepository;
     private final BookingMapper bookingMapper;
     private final WebSocketSyncService webSocketSyncService;
+
+    @Value("${provider.location.max-age:120s}")
+    private Duration locationMaxAge;
+
+    @Value("${provider.location.max-accuracy-m:100.0}")
+    private double locationMaxAccuracyM;
 
     private Clock clock = Clock.systemDefaultZone();
 
@@ -186,6 +200,17 @@ public class ProviderService {
             if (provider.getApprovalStatus() != ApprovalStatus.APPROVED) {
                 throw new BadRequestException("Chỉ thợ đã được phê duyệt (APPROVED) mới được phép bật nhận đơn.");
             }
+            // Bắt buộc có GPS hợp lệ và còn mới trước khi bật nhận đơn
+            LocalDateTime now = LocalDateTime.now(clock);
+            LocalDateTime minRecordedAt = now.minus(locationMaxAge);
+            ProviderLocation loc = providerLocationRepository.findByProviderId(provider.getId()).orElse(null);
+            if (loc == null
+                    || loc.getRecordedAt() == null
+                    || loc.getRecordedAt().isBefore(minRecordedAt)
+                    || loc.getAccuracyM() == null
+                    || loc.getAccuracyM() > locationMaxAccuracyM) {
+                throw new BadRequestException("Cần cập nhật vị trí GPS hợp lệ và còn mới trước khi bật nhận đơn.");
+            }
             provider.setActive(true);
         } else {
             // Tắt online: cho phép cả khi đang làm việc.
@@ -210,6 +235,107 @@ public class ProviderService {
 
         ProviderProfile saved = providerProfileRepository.save(provider);
         return providerProfileMapper.toResponse(saved);
+    }
+
+    /**
+     * Cập nhật vị trí GPS hiện tại của thợ (UPSERT, chống GPS cũ/trùng ghi đè GPS mới hơn).
+     * Nếu thợ đang trong trạng thái PROVIDER_EN_ROUTE trên một booking, phát WebSocket PROVIDER_LOCATION_UPDATED sau commit.
+     */
+    @Transactional
+    public ProviderLocationResponse updateLocation(User user, UpdateProviderLocationRequest request) {
+        if (user == null || user.getId() == null) {
+            throw new UnauthorizedException("Vui lòng đăng nhập để thực hiện thao tác này");
+        }
+        if (user.getCurrentRole() != null && "CUSTOMER".equalsIgnoreCase(user.getCurrentRole())) {
+            throw new org.springframework.security.access.AccessDeniedException("Tài khoản hiện đang ở vai trò khách hàng, không thể cập nhật GPS của thợ");
+        }
+
+        ProviderProfile provider = providerProfileRepository.findByUserId(user.getId())
+                .orElseThrow(() -> new ResourceNotFoundException("Hồ sơ thợ không tồn tại"));
+
+        if (provider.getApprovalStatus() != ApprovalStatus.APPROVED) {
+            throw new BadRequestException("Hồ sơ thợ chưa được phê duyệt");
+        }
+
+        if (request.accuracyM() == null || request.accuracyM() <= 0 || request.accuracyM() > locationMaxAccuracyM) {
+            throw new BadRequestException("Độ chính xác GPS không hợp lệ hoặc vượt quá ngưỡng cho phép (" + (int) locationMaxAccuracyM + "m)");
+        }
+
+        LocalDateTime now = LocalDateTime.now(clock);
+        LocalDateTime recordedAt = LocalDateTime.ofInstant(request.recordedAt(), clock.getZone());
+
+        if (recordedAt.isAfter(now.plusSeconds(60))) {
+            throw new BadRequestException("Thời điểm lấy GPS (recordedAt) không được vượt quá thời gian hiện tại");
+        }
+        if (recordedAt.isBefore(now.minus(locationMaxAge))) {
+            throw new BadRequestException("Dữ liệu GPS đã quá hạn (" + locationMaxAge.toSeconds() + " giây)");
+        }
+
+        int affected = providerLocationRepository.upsertIfNewer(
+                provider.getId(),
+                request.latitude(),
+                request.longitude(),
+                request.accuracyM(),
+                request.heading(),
+                request.speedMps(),
+                recordedAt,
+                now
+        );
+
+        boolean updated = affected > 0;
+        ProviderLocation current = providerLocationRepository.findByProviderId(provider.getId()).orElse(null);
+
+        if (updated && current != null) {
+            List<Booking> enRouteBookings = bookingRepository.findActiveBookingsByProviderId(
+                    provider.getId(),
+                    List.of(BookingStatus.PROVIDER_EN_ROUTE)
+            );
+            if (!enRouteBookings.isEmpty()) {
+                Booking activeBooking = enRouteBookings.get(0);
+                BookingProviderLocationResponse payloadData = new BookingProviderLocationResponse(
+                        activeBooking.getId(),
+                        provider.getId(),
+                        current.getLatitude(),
+                        current.getLongitude(),
+                        current.getAccuracyM(),
+                        current.getHeading(),
+                        current.getSpeedMps(),
+                        current.getRecordedAt(),
+                        current.getUpdatedAt(),
+                        false,
+                        null
+                );
+                webSocketSyncService.notifyProviderLocationUpdated(activeBooking, payloadData, user.getId());
+            }
+        }
+
+        if (current != null) {
+            return new ProviderLocationResponse(
+                    current.getProviderId(),
+                    current.getLatitude(),
+                    current.getLongitude(),
+                    current.getAccuracyM(),
+                    current.getHeading(),
+                    current.getSpeedMps(),
+                    current.getRecordedAt(),
+                    current.getUpdatedAt(),
+                    current.getRecordedAt().isBefore(now.minus(locationMaxAge)),
+                    updated
+            );
+        }
+
+        return new ProviderLocationResponse(
+                provider.getId(),
+                request.latitude(),
+                request.longitude(),
+                request.accuracyM(),
+                request.heading(),
+                request.speedMps(),
+                recordedAt,
+                now,
+                false,
+                updated
+        );
     }
 
     // Lấy danh sách pending
@@ -331,32 +457,7 @@ public class ProviderService {
     }
 
     private IncomingOfferResponse toResponse(BookingOffer o) {
-        Booking b = o.getBooking();
-        List<com.nhom6.motofix.dto.respond.UploadMediaResponse> mediaResponses = b.getMedia() != null ?
-                b.getMedia().stream()
-                        .map(m -> new com.nhom6.motofix.dto.respond.UploadMediaResponse(m.getUrl(), m.getType()))
-                        .toList() : null;
-
-        return new IncomingOfferResponse(
-                o.getId(),
-                b.getId(),
-                o.getStatus(),
-                b.getProblemDescription(),
-                b.getAddress(),
-                b.getLatitude(),
-                b.getLongitude(),
-                b.getVehicleBrand(),
-                b.getVehicleModel(),
-                b.getVehicleLicensePlate(),
-                mediaResponses,
-                o.getDistanceM(),
-                o.getCreatedAt(),
-                o.getExpiresAt(),
-                o.getEstimatedMin(),
-                o.getEstimatedMax(),
-                o.getEstimatedArrivalMinutes(),
-                o.getNote()
-        );
+        return IncomingOfferResponse.from(o);
     }
 
     /**

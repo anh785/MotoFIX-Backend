@@ -19,6 +19,7 @@ public record BookingOfferSummaryResponse(
         Integer estimatedArrivalMinutes,
         String note,
         Double distanceM,
+        Integer routeDurationSeconds,
         LocalDateTime createdAt,
         LocalDateTime expiresAt,
         UUID providerId,
@@ -31,6 +32,31 @@ public record BookingOfferSummaryResponse(
         Float baseLat,
         Float baseLng
 ) {
+    public BookingOfferSummaryResponse(
+            UUID id,
+            UUID offerId,
+            UUID bookingId,
+            OfferStatus status,
+            BigDecimal estimatedMin,
+            BigDecimal estimatedMax,
+            Integer estimatedArrivalMinutes,
+            String note,
+            Double distanceM,
+            LocalDateTime createdAt,
+            LocalDateTime expiresAt,
+            UUID providerId,
+            String businessName,
+            String fullName,
+            String phone,
+            String avatarUrl,
+            Float ratingAvg,
+            int ratingCount,
+            Float baseLat,
+            Float baseLng
+    ) {
+        this(id, offerId, bookingId, status, estimatedMin, estimatedMax, estimatedArrivalMinutes, note, distanceM, null, createdAt, expiresAt, providerId, businessName, fullName, phone, avatarUrl, ratingAvg, ratingCount, baseLat, baseLng);
+    }
+
     public static BookingOfferSummaryResponse from(BookingOffer offer, ProviderProfile provider, User user) {
         return new BookingOfferSummaryResponse(
                 offer.getId(),
@@ -42,6 +68,7 @@ public record BookingOfferSummaryResponse(
                 offer.getEstimatedArrivalMinutes(),
                 offer.getNote(),
                 offer.getDistanceM(),
+                offer.getRouteDurationSeconds(),
                 offer.getCreatedAt(),
                 offer.getExpiresAt(),
                 provider != null ? provider.getId() : null,

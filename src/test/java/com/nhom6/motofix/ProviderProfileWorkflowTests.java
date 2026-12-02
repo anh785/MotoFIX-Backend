@@ -540,6 +540,7 @@ class ProviderProfileWorkflowTests {
         providerProfile.setActive(false);
         providerProfileRepository.save(providerProfile);
 
+        sendFreshGps(providerToken, 10.7769, 106.7009);
         ProviderActiveRequest request = new ProviderActiveRequest(true);
 
         mockMvc.perform(patch("/api/providers/me/active")
@@ -740,6 +741,7 @@ class ProviderProfileWorkflowTests {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.isActive").value(false));
 
+        sendFreshGps(providerToken, 10.7769, 106.7009);
         mockMvc.perform(patch("/api/providers/me/active")
                         .header("Authorization", "Bearer " + providerToken)
                         .contentType(MediaType.APPLICATION_JSON)
@@ -751,6 +753,17 @@ class ProviderProfileWorkflowTests {
     // =========================================================================
     // BE02 Test Suite
     // =========================================================================
+
+    private void sendFreshGps(String token, double lat, double lng) throws Exception {
+        String gpsJson = String.format(java.util.Locale.US,
+                "{\"latitude\":%f,\"longitude\":%f,\"accuracyM\":10.0,\"recordedAt\":\"%s\"}",
+                lat, lng, java.time.Instant.now().toString());
+        mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put("/api/providers/me/location")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(gpsJson))
+                .andExpect(status().isOk());
+    }
 
     private String createAdminToken() {
         Role adminRole = roleRepository.findByName("ADMIN").orElseGet(() -> {
@@ -834,6 +847,7 @@ class ProviderProfileWorkflowTests {
         userRepository.save(applicant);
         String newProviderToken = jwtService.generateToken(applicant);
 
+        sendFreshGps(newProviderToken, fixtureLat, fixtureLng);
         mockMvc.perform(patch("/api/providers/me/active")
                         .header("Authorization", "Bearer " + newProviderToken)
                         .contentType(MediaType.APPLICATION_JSON)
@@ -1031,7 +1045,8 @@ class ProviderProfileWorkflowTests {
                         .header("Authorization", "Bearer " + adminToken))
                 .andExpect(status().isOk());
 
-        // Thợ bật online
+        // Thợ gửi GPS mới và bật online
+        sendFreshGps(providerToken, 10.8510, 106.7710);
         mockMvc.perform(patch("/api/providers/me/active")
                         .header("Authorization", "Bearer " + providerToken)
                         .contentType(MediaType.APPLICATION_JSON)

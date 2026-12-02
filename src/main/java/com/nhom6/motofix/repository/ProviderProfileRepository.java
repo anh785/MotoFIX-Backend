@@ -36,6 +36,10 @@ public interface ProviderProfileRepository extends JpaRepository<ProviderProfile
     @Query("SELECT p FROM ProviderProfile p WHERE p.id = :id")
     Optional<ProviderProfile> findByIdWithLock(@Param("id") UUID id);
 
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT p FROM ProviderProfile p WHERE p.id IN :ids ORDER BY p.id ASC")
+    List<ProviderProfile> findAllByIdInWithLock(@Param("ids") List<UUID> ids);
+
     @Query("SELECT p FROM ProviderProfile p LEFT JOIN FETCH p.user WHERE p.id = :id")
     Optional<ProviderProfile> findByIdWithUser(@Param("id") UUID id);
 
@@ -64,20 +68,23 @@ public interface ProviderProfileRepository extends JpaRepository<ProviderProfile
 
     @Query(value = """
         SELECT p.id AS id,
-               extensions.ST_Distance(
-                   COALESCE(p.location, extensions.ST_SetSRID(extensions.ST_MakePoint(p.base_lng, p.base_lat), 4326)::extensions.geography),
-                   pt.g
-               ) AS "distanceM"
+               extensions.ST_Distance(pl.location, pt.g) AS "distanceM",
+               pl.latitude AS latitude,
+               pl.longitude AS longitude,
+               p.service_radius_km AS "serviceRadiusKm"
         FROM provider_profile p
-        JOIN users u ON u.id = p.user_id,
+        JOIN users u ON u.id = p.user_id
+        JOIN provider_locations pl ON pl.provider_id = p.id,
              (SELECT extensions.ST_SetSRID(extensions.ST_MakePoint(:lng, :lat), 4326)::extensions.geography AS g) pt
         WHERE p.is_active = TRUE
           AND p.approval_status = 'APPROVED'
           AND u.status = 'active'
           AND (u.current_role IS NULL OR u.current_role = 'PROVIDER')
           AND p.user_id != :customerId
+          AND pl.recorded_at >= :minRecordedAt
+          AND pl.accuracy_m <= :maxAccuracyM
           AND extensions.ST_DWithin(
-              COALESCE(p.location, extensions.ST_SetSRID(extensions.ST_MakePoint(p.base_lng, p.base_lat), 4326)::extensions.geography),
+              pl.location,
               pt.g,
               LEAST(:radiusM, COALESCE(p.service_radius_km * 1000.0, :radiusM))
           )
@@ -116,7 +123,6 @@ public interface ProviderProfileRepository extends JpaRepository<ProviderProfile
                 AND b.status = 'SEARCHING'
           ) < 10)
         ORDER BY p.id
-        FOR UPDATE OF p
         """, nativeQuery = true)
     List<NearbyProviderView> findNearbyEligibleProviders(
             @Param("lat") double lat,
@@ -124,7 +130,9 @@ public interface ProviderProfileRepository extends JpaRepository<ProviderProfile
             @Param("radiusM") double radiusM,
             @Param("bookingId") UUID bookingId,
             @Param("customerId") UUID customerId,
-            @Param("now") java.time.LocalDateTime now);
+            @Param("now") java.time.LocalDateTime now,
+            @Param("minRecordedAt") java.time.LocalDateTime minRecordedAt,
+            @Param("maxAccuracyM") double maxAccuracyM);
 
     // Fresh snapshot after the spatial query has acquired every provider lock.
     // Recheck account/availability changes made by transactions we waited for,

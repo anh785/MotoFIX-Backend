@@ -9,7 +9,9 @@ import com.nhom6.motofix.dto.request.CreateReviewRequest;
 import com.nhom6.motofix.dto.request.DeclineOfferRequest;
 import com.nhom6.motofix.dto.request.SearchRoundRequest;
 import com.nhom6.motofix.dto.respond.BookingOfferSummaryResponse;
+import com.nhom6.motofix.dto.respond.BookingProviderLocationResponse;
 import com.nhom6.motofix.dto.respond.BookingResponse;
+import com.nhom6.motofix.dto.respond.BookingRouteResponse;
 import com.nhom6.motofix.dto.respond.OfferResultResponse;
 import com.nhom6.motofix.dto.respond.QuoteResponse;
 import com.nhom6.motofix.dto.respond.ReviewResponse;
@@ -164,6 +166,22 @@ public class BookingController {
             @AuthenticationPrincipal User user
     ) {
         return ResponseEntity.ok(bookingService.confirmArrived(id, user));
+    }
+
+    @GetMapping("/{id}/provider-location")
+    public ResponseEntity<BookingProviderLocationResponse> getProviderLocation(
+            @PathVariable UUID id,
+            @AuthenticationPrincipal User user
+    ) {
+        return ResponseEntity.ok(bookingService.getProviderLocation(id, user));
+    }
+
+    @GetMapping("/{id}/route")
+    public ResponseEntity<BookingRouteResponse> getBookingRoute(
+            @PathVariable UUID id,
+            @AuthenticationPrincipal User user
+    ) {
+        return ResponseEntity.ok(bookingService.getBookingRoute(id, user));
     }
 
     /**

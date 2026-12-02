@@ -22,6 +22,7 @@ public record IncomingOfferResponse(
         String vehicleLicensePlate,
         List<UploadMediaResponse> media,
         Double distanceM,
+        Integer routeDurationSeconds,
         LocalDateTime sentAt,
         LocalDateTime expiresAt,
         BigDecimal estimatedMin,
@@ -32,6 +33,29 @@ public record IncomingOfferResponse(
     public IncomingOfferResponse(
             UUID offerId,
             UUID bookingId,
+            OfferStatus status,
+            String problemDescription,
+            String address,
+            Double latitude,
+            Double longitude,
+            String vehicleBrand,
+            String vehicleModel,
+            String vehicleLicensePlate,
+            List<UploadMediaResponse> media,
+            Double distanceM,
+            LocalDateTime sentAt,
+            LocalDateTime expiresAt,
+            BigDecimal estimatedMin,
+            BigDecimal estimatedMax,
+            Integer estimatedArrivalMinutes,
+            String note
+    ) {
+        this(offerId, bookingId, status, problemDescription, address, latitude, longitude, vehicleBrand, vehicleModel, vehicleLicensePlate, media, distanceM, null, sentAt, expiresAt, estimatedMin, estimatedMax, estimatedArrivalMinutes, note);
+    }
+
+    public IncomingOfferResponse(
+            UUID offerId,
+            UUID bookingId,
             String problemDescription,
             Double latitude,
             Double longitude,
@@ -39,7 +63,7 @@ public record IncomingOfferResponse(
             LocalDateTime sentAt,
             LocalDateTime expiresAt
     ) {
-        this(offerId, bookingId, OfferStatus.PENDING, problemDescription, null, latitude, longitude, null, null, null, null, distanceM, sentAt, expiresAt, null, null, null, null);
+        this(offerId, bookingId, OfferStatus.PENDING, problemDescription, null, latitude, longitude, null, null, null, null, distanceM, null, sentAt, expiresAt, null, null, null, null);
     }
 
     public static IncomingOfferResponse from(com.nhom6.motofix.entity.BookingOffer o) {
@@ -63,6 +87,7 @@ public record IncomingOfferResponse(
                 b != null ? b.getVehicleLicensePlate() : null,
                 mediaResponses,
                 o.getDistanceM(),
+                o.getRouteDurationSeconds(),
                 o.getCreatedAt(),
                 o.getExpiresAt(),
                 o.getEstimatedMin(),

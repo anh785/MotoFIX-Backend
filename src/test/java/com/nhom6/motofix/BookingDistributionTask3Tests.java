@@ -172,7 +172,7 @@ class BookingDistributionTask3Tests {
         long prepared = statistics.getPrepareStatementCount();
         assertEquals(125, response.totalProviders());
         assertTrue(prepared < 50, "Dispatch must avoid N+1 selects/inserts, prepared statements=" + prepared);
-        verify(providerRepository, times(1)).findNearbyEligibleProviders(anyDouble(), anyDouble(), anyDouble(), eq(response.id()), eq(c.getId()), any());
+        verify(providerRepository, times(1)).findNearbyEligibleProviders(anyDouble(), anyDouble(), anyDouble(), eq(response.id()), eq(c.getId()), any(), any(), anyDouble());
         List<BookingOffer> saved = offerRepository.findByBookingId(response.id());
         assertEquals(expected, saved.stream().map(o -> o.getProvider().getId()).collect(java.util.stream.Collectors.toSet()));
         assertEquals(125, saved.size()); assertEquals(125, events(response.id(), SyncEventType.OFFER_NEW).size());
@@ -202,7 +202,7 @@ class BookingDistributionTask3Tests {
         long prepared = statistics.getPrepareStatementCount();
         assertEquals(124, response.candidatesCount()); assertEquals(125, response.totalProviders());
         assertTrue(prepared < 50, "Resend must use batch queries/writes, prepared statements=" + prepared);
-        verify(providerRepository, times(1)).findNearbyEligibleProviders(anyDouble(), anyDouble(), eq(6000d), eq(first.id()), eq(c.getId()), any());
+        verify(providerRepository, times(1)).findNearbyEligibleProviders(anyDouble(), anyDouble(), eq(6000d), eq(first.id()), eq(c.getId()), any(), any(), anyDouble());
         List<BookingOffer> history = offerRepository.findByBookingId(first.id());
         assertEquals(127, history.size());
         assertEquals(124, history.stream().filter(o -> o.getStatus() == OfferStatus.PENDING).count());
@@ -272,7 +272,7 @@ class BookingDistributionTask3Tests {
         User provider = userRepository.findById(jdbc.queryForObject("SELECT user_id FROM provider_profile WHERE id=?", UUID.class, id)).orElseThrow();
         waitAgain(first.id()); bridge.clearCapturedEvents(); clearInvocations(providerRepository, offerRepository);
         offers.accept(own.getId(), new AcceptOfferRequest(BigDecimal.ONE, BigDecimal.TEN, 5, null), provider);
-        verify(providerRepository, never()).findNearbyEligibleProviders(anyDouble(), anyDouble(), anyDouble(), any(), any(), any());
+        verify(providerRepository, never()).findNearbyEligibleProviders(anyDouble(), anyDouble(), anyDouble(), any(), any(), any(), any(), anyDouble());
         verify(offerRepository, never()).countDistinctProvidersByBookingId(any());
         verify(offerRepository, never()).hasSelectableAcceptedOffers(any(), anyCollection(), anyCollection());
         assertEquals(2, events(first.id(), SyncEventType.OFFER_ACCEPTED).size());
