@@ -7,7 +7,6 @@ import com.nhom6.motofix.dto.request.ResetPasswordRequest;
 import com.nhom6.motofix.dto.request.ResetPasswordWithTokenRequest;
 import com.nhom6.motofix.dto.request.SwitchRoleRequest;
 import com.nhom6.motofix.dto.request.UpdateUserProfileRequest;
-import com.nhom6.motofix.dto.respond.LoginResponse;
 import com.nhom6.motofix.dto.respond.MessageResponse;
 import com.nhom6.motofix.dto.respond.SwitchRoleResponse;
 import com.nhom6.motofix.dto.respond.UserProfileResponse;
@@ -24,6 +23,7 @@ import com.nhom6.motofix.exception.BadRequestException;
 import com.nhom6.motofix.exception.ConflictException;
 import com.nhom6.motofix.exception.ResourceNotFoundException;
 import com.nhom6.motofix.exception.UnauthorizedException;
+import com.nhom6.motofix.job.OfferExpirationJob;
 import com.nhom6.motofix.repository.BookingOfferRepository;
 import com.nhom6.motofix.repository.BookingRepository;
 import com.nhom6.motofix.repository.ProviderProfileRepository;
@@ -44,6 +44,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.MediaType;
 import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.transaction.annotation.Transactional;
@@ -59,6 +60,9 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @SpringBootTest
 @Transactional
 class AuthAndUserWorkflowTests {
+
+    @MockitoBean
+    private OfferExpirationJob offerExpirationJob;
 
     private MockMvc mockMvc;
 
@@ -154,7 +158,7 @@ class AuthAndUserWorkflowTests {
     @Test
     @DisplayName("API 1 - Logout: Service đăng xuất thành công")
     void testLogout_Service_Success() {
-        MessageResponse response = authService.logout(testUser);
+        MessageResponse response = authService.logout(jwtService.parseAccess(jwtToken), null);
         assertNotNull(response);
         assertEquals("Logged out successfully", response.message());
     }
@@ -163,6 +167,7 @@ class AuthAndUserWorkflowTests {
     @DisplayName("API 1 - Logout: MockMvc HTTP POST /api/auth/logout trả về 200 OK")
     void testLogout_Http_Success() throws Exception {
         mockMvc.perform(post("/api/auth/logout")
+                        .header("X-MotoFix-CSRF", "1")
                         .header("Authorization", "Bearer " + jwtToken))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.message").value("Logged out successfully"));
@@ -187,7 +192,7 @@ class AuthAndUserWorkflowTests {
         assertFalse(passwordEncoder.matches(rawPassword, reloaded.getPasswordHash()));
 
         // Đăng nhập bằng mật khẩu mới thành công
-        var loginResponse = authService.login(new LoginRequest(testUser.getEmail(), newPass));
+        var loginResponse = authService.login(new LoginRequest(testUser.getEmail(), newPass)).response();
         assertNotNull(loginResponse.accessToken());
 
         // Đăng nhập bằng mật khẩu cũ phải thất bại
@@ -449,7 +454,7 @@ class AuthAndUserWorkflowTests {
         assertEquals(Gender.FEMALE, reloaded.getGender());
 
         // Đăng nhập lại cũng phải trả về gender đúng
-        LoginResponse loginRes = authService.login(new LoginRequest(testUser.getEmail(), rawPassword));
+        var loginRes = authService.login(new LoginRequest(testUser.getEmail(), rawPassword)).response();
         assertEquals("FEMALE", loginRes.user().gender());
     }
 
@@ -497,7 +502,7 @@ class AuthAndUserWorkflowTests {
                 .andExpect(jsonPath("$.message").value("Password has been reset successfully"));
 
         // 4. Mật khẩu mới đăng nhập thành công
-        LoginResponse newLogin = authService.login(new LoginRequest(testUser.getEmail(), "NewPassword123@"));
+        var newLogin = authService.login(new LoginRequest(testUser.getEmail(), "NewPassword123@")).response();
         assertNotNull(newLogin.accessToken());
 
         // 5. Mật khẩu cũ không còn hoạt động
@@ -517,12 +522,13 @@ class AuthAndUserWorkflowTests {
         booking = bookingRepository.save(booking);
 
         // Service check
-        ConflictException ex = assertThrows(ConflictException.class, () -> authService.logout(testUser));
+        ConflictException ex = assertThrows(ConflictException.class, () -> authService.logout(jwtService.parseAccess(jwtToken), null));
         assertEquals(booking.getId(), ex.getBookingId());
         assertEquals("SEARCHING", ex.getBookingStatus());
 
         // HTTP MockMvc check
         mockMvc.perform(post("/api/auth/logout")
+                        .header("X-MotoFix-CSRF", "1")
                         .header("Authorization", "Bearer " + jwtToken))
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.bookingId").value(booking.getId().toString()))
@@ -559,6 +565,7 @@ class AuthAndUserWorkflowTests {
         booking = bookingRepository.save(booking);
 
         mockMvc.perform(post("/api/auth/logout")
+                        .header("X-MotoFix-CSRF", "1")
                         .header("Authorization", "Bearer " + jwtToken))
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.bookingId").value(booking.getId().toString()))
@@ -634,7 +641,7 @@ class AuthAndUserWorkflowTests {
         profile.setServiceRadiusKm(5.0f);
         profile = providerProfileRepository.saveAndFlush(profile);
 
-        String providerToken = jwtService.generateToken(testUser);
+        String providerToken = jwtService.generateToken(testUser, jwtService.parseAccess(jwtToken).sessionId());
 
         // Khách khác tạo booking SEARCHING
         User customer = new User();
@@ -706,7 +713,7 @@ class AuthAndUserWorkflowTests {
         profile.setServiceRadiusKm(5.0f);
         profile = providerProfileRepository.saveAndFlush(profile);
 
-        String activeProviderToken = jwtService.generateToken(testUser);
+        String activeProviderToken = jwtService.generateToken(testUser, jwtService.parseAccess(jwtToken).sessionId());
 
         User customer = new User();
         customer.setFullName("Customer Logout Test");
@@ -733,6 +740,7 @@ class AuthAndUserWorkflowTests {
 
         // Đăng xuất
         mockMvc.perform(post("/api/auth/logout")
+                        .header("X-MotoFix-CSRF", "1")
                         .header("Authorization", "Bearer " + activeProviderToken))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.message").value("Logged out successfully"));
@@ -741,16 +749,16 @@ class AuthAndUserWorkflowTests {
         BookingOffer reloadedOffer = bookingOfferRepository.findById(offer.getId()).orElseThrow();
         assertEquals(OfferStatus.EXPIRED, reloadedOffer.getStatus());
 
-        // Phiên cũ dùng lại để bật nhận đơn -> 403 Forbidden
+        // Phiên đã thu hồi dùng lại để bật nhận đơn -> 401 Unauthorized
         mockMvc.perform(patch("/api/providers/me/active")
                         .header("Authorization", "Bearer " + activeProviderToken)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"isActive\": true}"))
-                .andExpect(status().isForbidden());
+                .andExpect(status().isUnauthorized());
     }
 
     @Test
-    @DisplayName("BE01: Tab thợ cũ bị chặn thao tác khi user đã chuyển sang vai CUSTOMER -> 403 Forbidden")
+    @DisplayName("BE01: Tab thợ cũ bị chặn thao tác khi user đã chuyển sang vai CUSTOMER -> 401 Unauthorized")
     void testOldRoleTab_BlockedWhenRoleSwitched() throws Exception {
         Role providerRole = roleRepository.findByName("PROVIDER").orElseGet(() -> {
             Role r = new Role();
@@ -770,7 +778,7 @@ class AuthAndUserWorkflowTests {
         profile.setServiceRadiusKm(5.0f);
         providerProfileRepository.save(profile);
 
-        String sessionToken = jwtService.generateToken(testUser);
+        String sessionToken = jwtService.generateToken(testUser, jwtService.parseAccess(jwtToken).sessionId());
 
         // Chuyển sang CUSTOMER
         mockMvc.perform(patch("/api/users/me/current-role")
@@ -779,12 +787,12 @@ class AuthAndUserWorkflowTests {
                         .content(objectMapper.writeValueAsString(new SwitchRoleRequest("CUSTOMER"))))
                 .andExpect(status().isOk());
 
-        // Tab thợ cũ vẫn dùng token gửi lệnh bật nhận đơn -> bị chặn 403 Forbidden
+        // Tab thợ cũ vẫn dùng token gửi lệnh bật nhận đơn -> bị chặn 401 Unauthorized
         mockMvc.perform(patch("/api/providers/me/active")
                         .header("Authorization", "Bearer " + sessionToken)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"isActive\": true}"))
-                .andExpect(status().isForbidden());
+                .andExpect(status().isUnauthorized());
     }
 
     @Test
@@ -800,6 +808,7 @@ class AuthAndUserWorkflowTests {
         testUser = userRepository.save(testUser);
 
         mockMvc.perform(post("/api/auth/login")
+                        .header("X-MotoFix-CSRF", "1")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(new LoginRequest(testUser.getEmail(), rawPassword))))
                 .andExpect(status().isOk())

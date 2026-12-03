@@ -5,11 +5,13 @@ import com.nhom6.motofix.dto.request.UpdateUserProfileRequest;
 import com.nhom6.motofix.dto.respond.SwitchRoleResponse;
 import com.nhom6.motofix.dto.respond.UserProfileResponse;
 import com.nhom6.motofix.entity.User;
+import com.nhom6.motofix.security.JwtService;
 import com.nhom6.motofix.service.UserService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.security.core.annotation.CurrentSecurityContext;
 import org.springframework.web.bind.annotation.*;
 
 @RestController
@@ -47,9 +49,10 @@ public class UserController {
      */
     @PatchMapping("/me/current-role")
     public ResponseEntity<SwitchRoleResponse> switchRole(
-            @AuthenticationPrincipal User user,
+            @CurrentSecurityContext(expression = "authentication.details") JwtService.Access access,
             @Valid @RequestBody SwitchRoleRequest request
     ) {
-        return ResponseEntity.ok(userService.switchRole(user, request));
+        return ResponseEntity.ok().cacheControl(org.springframework.http.CacheControl.noStore())
+                .body(userService.switchRole(access, request));
     }
 }

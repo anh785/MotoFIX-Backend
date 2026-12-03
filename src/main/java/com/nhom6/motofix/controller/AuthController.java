@@ -9,22 +9,51 @@ import com.nhom6.motofix.dto.respond.LoginResponse;
 import com.nhom6.motofix.dto.respond.MessageResponse;
 import com.nhom6.motofix.dto.respond.RegisterResponse;
 import com.nhom6.motofix.entity.User;
+import com.nhom6.motofix.exception.ConflictException;
+import com.nhom6.motofix.exception.UnauthorizedException;
+import com.nhom6.motofix.security.JwtService;
 import com.nhom6.motofix.service.AuthService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.CacheControl;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseCookie;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.core.Authentication;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.CookieValue;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
+
+import java.time.Duration;
+import java.time.Instant;
 
 @RestController
 @RequestMapping("/api/auth")
 @RequiredArgsConstructor
 public class AuthController {
+    private static final String REFRESH_COOKIE = "motofix_refresh";
     private final AuthService authService;
+
+    @Value("${auth.refresh.cookie.secure}")
+    private boolean secureCookie;
+
+    @Value("${auth.refresh.cookie.same-site}")
+    private String sameSite;
+
+    @jakarta.annotation.PostConstruct
+    void validateCookieConfiguration() {
+        if (!"Lax".equals(sameSite) && !"Strict".equals(sameSite) && !"None".equals(sameSite)) {
+            throw new IllegalArgumentException("auth.refresh.cookie.same-site must be Lax, Strict or None");
+        }
+        if (!secureCookie && "None".equals(sameSite)) {
+            throw new IllegalArgumentException("SameSite=None requires a Secure refresh cookie");
+        }
+    }
 
     @PostMapping("/register")
     public ResponseEntity<RegisterResponse> register(
@@ -37,11 +66,36 @@ public class AuthController {
     }
 
     @PostMapping("/login")
-    public ResponseEntity<LoginResponse> login(
+    public ResponseEntity<LoginResponse<LoginResponse.UserInfo>> login(
             @Valid @RequestBody LoginRequest request
     ) {
-        LoginResponse response = authService.login(request);
-        return ResponseEntity.ok(response);
+        return tokenResponse(authService.login(request));
+    }
+
+    @PostMapping("/refresh")
+    public ResponseEntity<LoginResponse<LoginResponse.UserInfo>> refresh(
+            @CookieValue(name = REFRESH_COOKIE, required = false) String refreshToken
+    ) {
+        AuthService.RefreshResult result = authService.refresh(refreshToken);
+        return switch (result.status()) {
+            case ROTATED -> tokenResponse(result.tokens());
+            case INVALID -> throw new UnauthorizedException("Invalid or expired refresh token");
+            case CONCURRENT -> throw new ConflictException("Refresh already rotated by another request");
+        };
+    }
+
+    private ResponseEntity<LoginResponse<LoginResponse.UserInfo>> tokenResponse(AuthService.Tokens tokens) {
+        Duration remaining = Duration.between(Instant.now(), tokens.refresh().expiresAt());
+        ResponseCookie cookie = refreshCookie(tokens.refresh().value(),
+                remaining.isNegative() ? Duration.ZERO : remaining);
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+                .header(HttpHeaders.SET_COOKIE, cookie.toString())
+                .body(tokens.response());
+    }
+
+    private ResponseCookie refreshCookie(String value, Duration maxAge) {
+        return ResponseCookie.from(REFRESH_COOKIE, value).httpOnly(true).secure(secureCookie)
+                .sameSite(sameSite).path("/api/auth").maxAge(maxAge).build();
     }
 
     /**
@@ -50,9 +104,14 @@ public class AuthController {
      */
     @PostMapping("/logout")
     public ResponseEntity<MessageResponse> logout(
-            @AuthenticationPrincipal User user
+            Authentication authentication,
+            @CookieValue(name = REFRESH_COOKIE, required = false) String refreshToken
     ) {
-        return ResponseEntity.ok(authService.logout(user));
+        JwtService.Access access = authentication != null && authentication.getDetails() instanceof JwtService.Access jwt
+                ? jwt : null;
+        MessageResponse result = authService.logout(access, refreshToken);
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+                .header(HttpHeaders.SET_COOKIE, refreshCookie("", Duration.ZERO).toString()).body(result);
     }
 
     /**

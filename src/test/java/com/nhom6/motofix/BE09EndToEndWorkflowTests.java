@@ -154,6 +154,7 @@ public class BE09EndToEndWorkflowTests {
 
         LoginRequest k1Login = new LoginRequest(k1Email, rawPassword);
         MvcResult loginResultK1 = mockMvc.perform(post("/api/auth/login")
+                        .header("X-MotoFix-CSRF", "1")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(k1Login)))
                 .andExpect(status().isOk())
@@ -187,6 +188,7 @@ public class BE09EndToEndWorkflowTests {
 
         LoginRequest t1Login = new LoginRequest(t1Email, rawPassword);
         MvcResult loginResultT1 = mockMvc.perform(post("/api/auth/login")
+                        .header("X-MotoFix-CSRF", "1")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(t1Login)))
                 .andExpect(status().isOk())
@@ -541,6 +543,7 @@ public class BE09EndToEndWorkflowTests {
 
         // Khách có đơn SEARCHING -> cố tình đăng xuất bị 409 Conflict
         mockMvc.perform(post("/api/auth/logout")
+                        .header("X-MotoFix-CSRF", "1")
                         .header("Authorization", "Bearer " + k1Token))
                 .andExpect(status().isConflict());
     }

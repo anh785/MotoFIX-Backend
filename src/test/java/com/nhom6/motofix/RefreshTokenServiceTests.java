@@ -1,0 +1,252 @@
+package com.nhom6.motofix;
+
+import com.nhom6.motofix.dto.request.ForgotPasswordRequest;
+import com.nhom6.motofix.dto.request.LoginRequest;
+import com.nhom6.motofix.dto.request.ResetPasswordRequest;
+import com.nhom6.motofix.dto.request.ResetPasswordWithTokenRequest;
+import com.nhom6.motofix.dto.request.SwitchRoleRequest;
+import com.nhom6.motofix.entity.Role;
+import com.nhom6.motofix.entity.User;
+import com.nhom6.motofix.exception.ConflictException;
+import com.nhom6.motofix.exception.UnauthorizedException;
+import com.nhom6.motofix.mapper.UserMapper;
+import com.nhom6.motofix.repository.AuthSessionRepository;
+import com.nhom6.motofix.repository.AuthSessionRepository.RefreshToken;
+import com.nhom6.motofix.repository.BookingOfferRepository;
+import com.nhom6.motofix.repository.BookingRepository;
+import com.nhom6.motofix.repository.ProviderProfileRepository;
+import com.nhom6.motofix.repository.RoleRepository;
+import com.nhom6.motofix.repository.UserRepository;
+import com.nhom6.motofix.security.JwtService;
+import com.nhom6.motofix.service.AuthService;
+import com.nhom6.motofix.service.AuthSessionService;
+import com.nhom6.motofix.service.EmailService;
+import com.nhom6.motofix.service.UserService;
+import com.nhom6.motofix.service.WebSocketSyncService;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+import org.springframework.security.crypto.password.PasswordEncoder;
+
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.LocalDateTime;
+import java.util.Base64;
+import java.util.HexFormat;
+import java.util.Optional;
+import java.util.UUID;
+
+import static com.nhom6.motofix.service.AuthService.RefreshStatus.*;
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.*;
+import static org.mockito.Mockito.*;
+
+class RefreshTokenServiceTests {
+    private static final String RAW_TOKEN = "a".repeat(43);
+    private final UUID sessionId = UUID.randomUUID();
+    private final UUID refreshId = UUID.randomUUID();
+    private final User user = new User();
+    private final UserRepository users = mock(UserRepository.class);
+    private final PasswordEncoder passwords = mock(PasswordEncoder.class);
+    private final AuthSessionRepository repository = mock(AuthSessionRepository.class);
+    private final AuthSessionService sessions = new AuthSessionService(repository, Duration.ofDays(30));
+    private final JwtService jwt = new JwtService(Base64.getEncoder().encodeToString(new byte[32]),
+            900_000, users, sessions);
+    private final UserService bookingGuard = mock(UserService.class);
+    private final ProviderProfileRepository providers = mock(ProviderProfileRepository.class);
+    private final BookingOfferRepository offers = mock(BookingOfferRepository.class);
+    private final WebSocketSyncService events = mock(WebSocketSyncService.class);
+    private final AuthService auth = new AuthService(mock(UserMapper.class), users, mock(RoleRepository.class),
+            passwords, jwt, bookingGuard, providers, offers, mock(EmailService.class), events, sessions);
+
+    @BeforeEach
+    void setUp() {
+        user.setId(UUID.randomUUID());
+        user.setEmail("user@example.test");
+        user.setCurrentRole("CUSTOMER");
+        user.setPasswordHash("encoded");
+        when(users.findByIdWithLock(user.getId())).thenReturn(Optional.of(user));
+        when(users.findByEmailWithLock(user.getEmail())).thenReturn(Optional.of(user));
+        when(passwords.matches("correct", "encoded")).thenReturn(true);
+    }
+
+    @Test
+    void loginStoresOnlyTheHashAndCreatesIndependentSessions() throws Exception {
+        var login = auth.login(new LoginRequest(user.getEmail(), "correct"));
+        var second = auth.login(new LoginRequest(user.getEmail(), "correct"));
+        var access = jwt.parseAccess(login.response().accessToken());
+        assertEquals(login.refresh().sessionId(), access.sessionId());
+        assertNotEquals(login.refresh().sessionId(), second.refresh().sessionId());
+        assertEquals(32, Base64.getUrlDecoder().decode(login.refresh().value()).length);
+        assertTrue(access.expiresAt().isBefore(Instant.now().plus(Duration.ofMinutes(15))));
+        assertTrue(access.expiresAt().isAfter(Instant.now().plus(Duration.ofMinutes(14))));
+        var created = ArgumentCaptor.forClass(Instant.class);
+        var expires = ArgumentCaptor.forClass(Instant.class);
+        verify(repository).insertSession(eq(access.sessionId()), eq(user.getId()), eq(0),
+                created.capture(), expires.capture());
+        assertEquals(Duration.ofDays(30), Duration.between(created.getValue(), expires.getValue()));
+        String hash = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
+                .digest(login.refresh().value().getBytes(StandardCharsets.US_ASCII)));
+        verify(repository).insertToken(any(UUID.class), eq(access.sessionId()), eq(hash), any(), any());
+    }
+
+    @Test
+    void failedLoginCreatesNoSession() {
+        assertThrows(UnauthorizedException.class, () -> auth.login(new LoginRequest(user.getEmail(), "wrong")));
+        verifyNoInteractions(repository);
+    }
+
+    @Test
+    void refreshRotatesWithoutRequiringAnAccessTokenOrChangingRescueState() {
+        RefreshToken previous = token(Instant.now().plusSeconds(60), null, null);
+        when(repository.findToken(anyString())).thenReturn(Optional.of(previous));
+        var result = auth.refresh(RAW_TOKEN);
+        assertEquals(ROTATED, result.status());
+        assertEquals(sessionId, jwt.parseAccess(result.tokens().response().accessToken()).sessionId());
+        assertEquals(previous.sessionExpiresAt(), result.tokens().refresh().expiresAt());
+        assertNotEquals(RAW_TOKEN, result.tokens().refresh().value());
+        verify(repository).rotate(eq(previous), any(UUID.class), matches("[a-f0-9]{64}"), any());
+        verify(repository, never()).insertSession(any(), any(), anyInt(), any(), any());
+        verifyNoInteractions(bookingGuard, providers, offers, events);
+    }
+
+    @Test
+    void unknownOrMalformedRefreshCannotAuthenticate() {
+        assertEquals(INVALID, auth.refresh(RAW_TOKEN).status());
+        assertEquals(INVALID, auth.refresh("tampered").status());
+        assertEquals(INVALID, auth.refresh(null).status());
+        verify(repository, times(1)).findToken(anyString());
+        verify(repository, never()).rotate(any(), any(), any(), any());
+    }
+
+    @Test
+    void expiredRefreshIsRejected() {
+        when(repository.findToken(anyString()))
+                .thenReturn(Optional.of(token(Instant.now().minusSeconds(5), null, null)));
+        assertEquals(INVALID, auth.refresh(RAW_TOKEN).status());
+        verify(repository, never()).rotate(any(), any(), any(), any());
+    }
+
+    @Test
+    void versionMismatchAndLockedAccountAreRejected() {
+        when(repository.findToken(anyString()))
+                .thenReturn(Optional.of(token(Instant.now().plusSeconds(60), null, null)));
+        user.setTokenVersion(1);
+        assertEquals(INVALID, auth.refresh(RAW_TOKEN).status());
+        user.setTokenVersion(0);
+        user.setStatus("locked");
+        assertEquals(INVALID, auth.refresh(RAW_TOKEN).status());
+        verify(repository, never()).rotate(any(), any(), any(), any());
+    }
+
+    @Test
+    void delayedReplayRevokesOnlyTheAffectedSession() {
+        var replayed = token(Instant.now().plusSeconds(60), Instant.now().minusSeconds(5), UUID.randomUUID());
+        when(repository.findToken(anyString())).thenReturn(Optional.of(replayed));
+        assertEquals(INVALID, auth.refresh(RAW_TOKEN).status());
+        verify(repository).revokeSession(eq(sessionId), any());
+        verify(repository, never()).revokeAll(any(), any());
+    }
+
+    @Test
+    void overlappingRefreshLosesWithoutRevokingTheWinner() {
+        Instant expiry = Instant.now().plusSeconds(60);
+        RefreshToken updated = token(expiry, Instant.now().minusSeconds(10), UUID.randomUUID());
+        when(repository.findToken(anyString()))
+                .thenReturn(Optional.of(token(expiry, null, null)), Optional.of(updated));
+        assertEquals(CONCURRENT, auth.refresh(RAW_TOKEN).status());
+        verify(repository, never()).revokeSession(any(), any());
+        verify(repository, never()).rotate(any(), any(), any(), any());
+    }
+
+    @Test
+    void arrivalJustAfterRotationDoesNotSetASecondCookieOrRevoke() {
+        var rotated = token(Instant.now().plusSeconds(60), Instant.now(), UUID.randomUUID());
+        when(repository.findToken(anyString())).thenReturn(Optional.of(rotated));
+        var result = auth.refresh(RAW_TOKEN);
+        assertEquals(CONCURRENT, result.status());
+        assertNull(result.tokens());
+        verify(repository, never()).revokeSession(any(), any());
+    }
+
+    @Test
+    void logoutCanUseRefreshAndKeepsTheProviderOnlineWhenAnotherSessionExists() {
+        when(repository.findToken(anyString()))
+                .thenReturn(Optional.of(token(Instant.now().plusSeconds(60), null, null)));
+        when(repository.hasActiveSession(user.getId(), 0)).thenReturn(true);
+        auth.logout(null, RAW_TOKEN);
+        verify(repository).revokeSession(eq(sessionId), any());
+        assertEquals(0, user.getTokenVersion());
+        verify(bookingGuard).checkNoActiveBookings(eq(user), anyString());
+        verifyNoInteractions(providers, offers, events);
+    }
+
+    @Test
+    void bookingConflictLeavesSessionIntact() {
+        when(repository.findToken(anyString()))
+                .thenReturn(Optional.of(token(Instant.now().plusSeconds(60), null, null)));
+        doThrow(new ConflictException("Active booking")).when(bookingGuard).checkNoActiveBookings(eq(user), anyString());
+        assertThrows(ConflictException.class, () -> auth.logout(null, RAW_TOKEN));
+        verify(repository, never()).revokeSession(any(), any());
+    }
+
+    @Test
+    void alreadyIssuedAccessIsRejectedWhenItsSessionIsRevoked() {
+        var access = jwt.parseAccess(jwt.generateToken(user, sessionId));
+        when(repository.isActive(sessionId, user.getId(), 0)).thenReturn(true, false);
+        assertTrue(jwt.isValid(access, user));
+        assertFalse(jwt.isValid(access, user));
+    }
+
+    @Test
+    void passwordChangeRevokesAllSessionsAndIncrementsVersion() {
+        auth.resetPassword(user, new ResetPasswordRequest("correct", "newPass", "newPass"));
+        assertEquals(1, user.getTokenVersion());
+        verify(repository).revokeAll(eq(user.getId()), any());
+    }
+
+    @Test
+    void passwordRecoveryOnlyRevokesOnSuccessfulReset() {
+        auth.forgotPassword(new ForgotPasswordRequest(user.getEmail()));
+        verifyNoInteractions(repository);
+        assertEquals(0, user.getTokenVersion());
+        user.setPasswordResetTokenExpiry(LocalDateTime.now().plusMinutes(2));
+        auth.resetPasswordWithToken(new ResetPasswordWithTokenRequest(user.getEmail(),
+                user.getPasswordResetToken(), "newPass", "newPass"));
+        assertEquals(1, user.getTokenVersion());
+        verify(repository).revokeAll(eq(user.getId()), any());
+    }
+
+    @Test
+    void roleSwitchAndRefreshRetainTheSessionAndOldRoleAccessStopsWorking() {
+        Role provider = new Role();
+        provider.setName("PROVIDER");
+        user.getRoles().add(provider);
+        when(repository.isActive(sessionId, user.getId(), 0)).thenReturn(true);
+        var original = jwt.parseAccess(jwt.generateToken(user, sessionId));
+        var userService = new UserService(users, mock(BookingRepository.class), offers, providers, jwt, events);
+        var switched = userService.switchRole(original, new SwitchRoleRequest("PROVIDER"));
+        var switchedAccess = jwt.parseAccess(switched.token());
+        assertEquals("PROVIDER", switchedAccess.role());
+        assertEquals(sessionId, switchedAccess.sessionId());
+        assertFalse(jwt.isValid(original, user));
+        when(repository.findToken(anyString())).thenReturn(Optional.of(token(Instant.now().plusSeconds(60), null, null)));
+        var refreshed = auth.refresh(RAW_TOKEN);
+        assertEquals("PROVIDER", jwt.parseAccess(refreshed.tokens().response().accessToken()).role());
+        verify(repository, never()).revokeAll(any(), any());
+        verify(repository, never()).insertSession(any(), any(), anyInt(), any(), any());
+    }
+
+    @Test
+    void lifetimeCannotExceedThirtyDays() {
+        assertThrows(IllegalArgumentException.class,
+                () -> new AuthSessionService(repository, Duration.ofDays(30).plusSeconds(1)));
+    }
+
+    private RefreshToken token(Instant expires, Instant revoked, UUID replacement) {
+        return new RefreshToken(refreshId, sessionId, user.getId(), 0, expires, revoked, replacement,
+                expires, null, Instant.now());
+    }
+}

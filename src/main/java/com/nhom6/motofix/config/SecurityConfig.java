@@ -2,8 +2,11 @@ package com.nhom6.motofix.config;
 
 import com.nhom6.motofix.security.JwtAuthenticationFilter;
 import jakarta.servlet.DispatcherType;
+import jakarta.servlet.http.HttpServletResponse;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.http.HttpMethod;
 import org.springframework.security.config.Customizer;
 import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
@@ -13,10 +16,14 @@ import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
+import org.springframework.security.web.servlet.util.matcher.PathPatternRequestMatcher;
 import org.springframework.web.cors.CorsConfiguration;
 import org.springframework.web.cors.CorsConfigurationSource;
 import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
+import org.springframework.web.filter.CorsFilter;
 
+import java.net.URI;
+import java.util.Arrays;
 import java.util.List;
 
 @Configuration
@@ -34,10 +41,26 @@ public class SecurityConfig {
 
     @Bean
     public SecurityFilterChain securityFilterChain(HttpSecurity http) throws Exception {
+        var paths = PathPatternRequestMatcher.withDefaults();
+        var cookieEndpoints = List.of(
+                paths.matcher(HttpMethod.POST, "/api/auth/login"),
+                paths.matcher(HttpMethod.POST, "/api/auth/refresh"),
+                paths.matcher(HttpMethod.POST, "/api/auth/logout"));
         http
                 .cors(Customizer.withDefaults())
-                // Tắt CSRF vì ứng dụng dùng REST API Stateless
+                // Credentialed cross-origin requests with this header must pass a CORS preflight.
                 .csrf(AbstractHttpConfigurer::disable)
+                .addFilterAfter((request, response, chain) -> {
+                    var httpRequest = (jakarta.servlet.http.HttpServletRequest) request;
+                    if (cookieEndpoints.stream().anyMatch(path -> path.matches(httpRequest))
+                            && !"1".equals(httpRequest.getHeader("X-MotoFix-CSRF"))) {
+                        ((HttpServletResponse) response).sendError(HttpServletResponse.SC_FORBIDDEN);
+                        return;
+                    }
+                    chain.doFilter(request, response);
+                }, CorsFilter.class)
+                .exceptionHandling(errors -> errors.authenticationEntryPoint((request, response, error) ->
+                        response.sendError(HttpServletResponse.SC_UNAUTHORIZED)))
 
                 // Cấu hình không sử dụng Session lưu trên server
                 .sessionManagement(session ->
@@ -47,6 +70,7 @@ public class SecurityConfig {
                 // Cấu hình phân quyền API
                 .authorizeHttpRequests(auth -> auth
                         .dispatcherTypeMatchers(DispatcherType.FORWARD, DispatcherType.ERROR).permitAll()
+                        .requestMatchers("/api/auth/reset-password").authenticated()
                         .requestMatchers("/api/auth/**").permitAll()
                         .requestMatchers("/ws/**").permitAll()
                         .requestMatchers(org.springframework.http.HttpMethod.GET, "/api/providers/{providerId}").permitAll()
@@ -62,14 +86,29 @@ public class SecurityConfig {
     }
 
     @Bean
-    public CorsConfigurationSource corsConfigurationSource() {
+    public CorsConfiguration authCorsConfiguration(@Value("${auth.cors.allowed-origins}") String origins) {
         CorsConfiguration cfg = new CorsConfiguration();
-        cfg.setAllowedOriginPatterns(List.of("*"));   // chỉ để test local
+        cfg.setAllowedOrigins(Arrays.stream(origins.split(",")).map(String::trim).filter(s -> !s.isEmpty())
+                .peek(SecurityConfig::validateOrigin).toList());
+        cfg.setAllowCredentials(true);
         cfg.setAllowedMethods(List.of("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"));
-        cfg.setAllowedHeaders(List.of("*"));          // cần cho header Authorization và Content-Type
+        cfg.setAllowedHeaders(List.of("*"));
+        return cfg;
+    }
 
+    @Bean
+    public CorsConfigurationSource corsConfigurationSource(CorsConfiguration authCorsConfiguration) {
         UrlBasedCorsConfigurationSource source = new UrlBasedCorsConfigurationSource();
-        source.registerCorsConfiguration("/**", cfg);
+        source.registerCorsConfiguration("/**", authCorsConfiguration);
         return source;
+    }
+
+    private static void validateOrigin(String value) {
+        URI origin = URI.create(value);
+        if ((!"https".equals(origin.getScheme()) && !"http".equals(origin.getScheme()))
+                || origin.getHost() == null || !origin.getRawPath().isEmpty()
+                || origin.getRawUserInfo() != null || origin.getRawQuery() != null || origin.getRawFragment() != null) {
+            throw new IllegalArgumentException("CORS origins must be exact HTTP(S) origins");
+        }
     }
 }

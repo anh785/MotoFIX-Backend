@@ -22,15 +22,17 @@ import com.nhom6.motofix.repository.BookingOfferRepository;
 import com.nhom6.motofix.repository.ProviderProfileRepository;
 import com.nhom6.motofix.repository.RoleRepository;
 import com.nhom6.motofix.repository.UserRepository;
+import com.nhom6.motofix.repository.AuthSessionRepository.RefreshToken;
 import com.nhom6.motofix.security.JwtService;
+import com.nhom6.motofix.service.AuthSessionService.IssuedToken;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
+import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
 
@@ -38,6 +40,7 @@ import java.util.UUID;
 @Service
 @RequiredArgsConstructor
 public class AuthService {
+    private static final long REFRESH_OVERLAP_SECONDS = 2;
     private final UserMapper userMapper;
     private final UserRepository userRepository;
     private final RoleRepository roleRepository;
@@ -48,6 +51,13 @@ public class AuthService {
     private final BookingOfferRepository bookingOfferRepository;
     private final EmailService emailService;
     private final WebSocketSyncService webSocketSyncService;
+    private final AuthSessionService sessions;
+
+    public record Tokens(LoginResponse<LoginResponse.UserInfo> response, IssuedToken refresh) {}
+
+    public enum RefreshStatus { ROTATED, INVALID, CONCURRENT }
+
+    public record RefreshResult(RefreshStatus status, Tokens tokens) {}
 
     @Transactional
     public RegisterResponse register(RegisterRequest request) {
@@ -94,19 +104,19 @@ public class AuthService {
      * Xử lý đăng nhập, khôi phục vai đã lưu và khởi tạo JWT Token
      */
     @Transactional
-    public LoginResponse login(LoginRequest request) {
+    public Tokens login(LoginRequest request) {
 
         // 1. Chuẩn hóa email tìm kiếm
         String email = request.email().trim().toLowerCase();
 
         // 2. Tìm kiếm User theo email
-        User user = userRepository.findByEmail(email)
+        User user = userRepository.findByEmailWithLock(email)
                 .orElseThrow(() ->
                         new UnauthorizedException("Invalid email or password")
                 );
 
         // 3. Kiểm tra trạng thái tài khoản
-        if ("locked".equalsIgnoreCase(user.getStatus())) {
+        if (!AuthSessionService.accountActive(user)) {
             throw new UnauthorizedException("Account is locked");
         }
 
@@ -121,13 +131,46 @@ public class AuthService {
             user = userRepository.save(user);
         }
 
-        // 6. Tạo JWT Token
-        String accessToken = jwtService.generateToken(user);
+        return tokensFor(user, sessions.start(user));
+    }
 
-        // 7. Ánh xạ thông tin UserInfo
-        LoginResponse.UserInfo userInfo = userMapper.toLoginUserInfo(user);
+    @Transactional
+    public RefreshResult refresh(String value) {
+        RefreshToken observed = sessions.find(value).orElse(null);
+        if (observed == null) {
+            return new RefreshResult(RefreshStatus.INVALID, null);
+        }
+        User user = userRepository.findByIdWithLock(observed.userId()).orElse(null);
+        RefreshToken token = sessions.find(value).orElse(null);
+        if (token == null || !isLive(token, user, token.observedAt())) {
+            return new RefreshResult(RefreshStatus.INVALID, null);
+        }
+        if (token.revokedAt() != null) {
+            if (token.replacedBy() != null
+                    && (observed.revokedAt() == null
+                    || observed.observedAt().isBefore(token.revokedAt().plusSeconds(REFRESH_OVERLAP_SECONDS)))) {
+                // Only the winner gets credentials and can set a cookie.
+                return new RefreshResult(RefreshStatus.CONCURRENT, null);
+            }
+            if (token.replacedBy() != null) {
+                sessions.revoke(token.sessionId(), token.observedAt());
+            }
+            // Return normally so that replay revocation is committed before the controller sends 401.
+            return new RefreshResult(RefreshStatus.INVALID, null);
+        }
+        return new RefreshResult(RefreshStatus.ROTATED, tokensFor(user, sessions.rotate(token, token.observedAt())));
+    }
 
-        return new LoginResponse(accessToken, "Bearer", userInfo);
+    private Tokens tokensFor(User user, IssuedToken refresh) {
+        return new Tokens(new LoginResponse<>(jwtService.generateToken(user, refresh.sessionId()), "Bearer",
+                userMapper.toLoginUserInfo(user)), refresh);
+    }
+
+    private boolean isLive(RefreshToken token, User user, Instant now) {
+        return token != null && user != null && AuthSessionService.accountActive(user)
+                && token.tokenVersion() == AuthSessionService.version(user)
+                && token.sessionRevokedAt() == null && token.sessionExpiresAt().isAfter(now)
+                && token.expiresAt().isAfter(now);
     }
 
     /**
@@ -135,23 +178,34 @@ public class AuthService {
      * Quy tắc:
      * - Kiểm tra đơn mở ở cả 2 vai: nếu có đơn chưa hoàn tất, ném ConflictException (trả ID và status) và không đăng xuất.
      * - Nếu hợp lệ: nếu tài khoản có hồ sơ thợ, tự động offline và expire các offer PENDING/ACCEPTED trên booking SEARCHING.
-     * - Tăng tokenVersion để kết thúc hiệu lực phiên hiện tại (chặn dùng lại token cũ).
-     * - Xóa SecurityContext.
+     * - Thu hồi phiên hiện tại và chỉ đặt thợ offline khi tài khoản hết phiên hợp lệ.
      */
     @Transactional
-    public MessageResponse logout(User currentUser) {
-        if (currentUser == null) {
-            throw new UnauthorizedException("User is not authenticated");
+    public MessageResponse logout(JwtService.Access access, String refreshValue) {
+        RefreshToken observed = sessions.find(refreshValue).orElse(null);
+        if (access == null && observed == null) {
+            throw new UnauthorizedException("Invalid login session");
         }
-
-        User user = userRepository.findById(currentUser.getId())
-                .orElseThrow(() -> new ResourceNotFoundException("User not found"));
+        UUID userId = access != null ? access.userId() : observed.userId();
+        User user = userRepository.findByIdWithLock(userId)
+                .orElseThrow(() -> new UnauthorizedException("Invalid login session"));
+        RefreshToken refresh = observed == null ? null : sessions.find(refreshValue).orElse(null);
+        boolean validAccess = access != null && jwtService.isValid(access, user);
+        Instant now = Instant.now();
+        boolean validRefresh = isLive(refresh, user, now) && refresh.revokedAt() == null;
+        if ((!validAccess && !validRefresh)
+                || (access != null && refresh != null && !access.sessionId().equals(refresh.sessionId()))) {
+            throw new UnauthorizedException("Invalid login session");
+        }
+        UUID sessionId = validAccess ? access.sessionId() : refresh.sessionId();
 
         // 1. Kiểm tra đơn mở ở cả 2 vai
         userService.checkNoActiveBookings(user, "Không thể đăng xuất khi đang có đơn cứu hộ chưa hoàn tất");
+        sessions.revoke(sessionId, now);
 
         // 2. Nếu là thợ: đặt offline và expire offer chưa được chọn cùng giao dịch
-        ProviderProfile profile = providerProfileRepository.findByUserId(user.getId()).orElse(null);
+        ProviderProfile profile = sessions.hasActiveSession(user) ? null
+                : providerProfileRepository.findByUserId(user.getId()).orElse(null);
         if (profile != null) {
             List<BookingOffer> waitingOffers = bookingOfferRepository.findWaitingOffersForProvider(
                     profile.getId(),
@@ -174,15 +228,6 @@ public class AuthService {
             log.info("Provider {} logged out: set offline and expired waiting offers", profile.getId());
         }
 
-        // 3. Thu hồi hiệu lực phiên bằng cách tăng tokenVersion
-        int currentVersion = user.getTokenVersion() != null ? user.getTokenVersion() : 0;
-        user.setTokenVersion(currentVersion + 1);
-        userRepository.save(user);
-
-        // 4. Xóa SecurityContext
-        SecurityContextHolder.clearContext();
-        log.info("User {} logged out successfully, tokenVersion bumped to {}", user.getId(), user.getTokenVersion());
-
         return new MessageResponse("Logged out successfully");
     }
 
@@ -194,7 +239,7 @@ public class AuthService {
     public MessageResponse forgotPassword(ForgotPasswordRequest request) {
         String email = request.email().trim().toLowerCase();
 
-        User user = userRepository.findByEmail(email)
+        User user = userRepository.findByEmailWithLock(email)
                 .orElseThrow(() -> new ResourceNotFoundException("Email does not exist"));
 
         if ("locked".equalsIgnoreCase(user.getStatus())) {
@@ -219,7 +264,7 @@ public class AuthService {
     public MessageResponse resetPasswordWithToken(ResetPasswordWithTokenRequest request) {
         String email = request.email().trim().toLowerCase();
 
-        User user = userRepository.findByEmail(email)
+        User user = userRepository.findByEmailWithLock(email)
                 .orElseThrow(() -> new ResourceNotFoundException("Email does not exist"));
 
         if ("locked".equalsIgnoreCase(user.getStatus())) {
@@ -246,9 +291,7 @@ public class AuthService {
         user.setPasswordResetToken(null);
         user.setPasswordResetTokenExpiry(null);
 
-        // Invalidate old sessions
-        int currentVersion = user.getTokenVersion() != null ? user.getTokenVersion() : 0;
-        user.setTokenVersion(currentVersion + 1);
+        sessions.invalidateAll(user);
 
         userRepository.save(user);
         log.info("User {} reset password with token successfully", user.getId());
@@ -265,7 +308,7 @@ public class AuthService {
             throw new UnauthorizedException("User is not authenticated");
         }
 
-        User user = userRepository.findById(currentUser.getId())
+        User user = userRepository.findByIdWithLock(currentUser.getId())
                 .orElseThrow(() -> new ResourceNotFoundException("User not found"));
 
         if ("locked".equalsIgnoreCase(user.getStatus())) {
@@ -289,6 +332,9 @@ public class AuthService {
 
         // 4. Mã hóa mật khẩu mới và lưu vào CSDL
         user.setPasswordHash(passwordEncoder.encode(request.newPassword()));
+        user.setPasswordResetToken(null);
+        user.setPasswordResetTokenExpiry(null);
+        sessions.invalidateAll(user);
         userRepository.save(user);
 
         return new MessageResponse("Password reset successfully");

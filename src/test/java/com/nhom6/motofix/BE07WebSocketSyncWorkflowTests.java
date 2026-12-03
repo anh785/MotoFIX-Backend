@@ -29,9 +29,7 @@ import org.springframework.messaging.support.MessageBuilder;
 import org.springframework.messaging.support.MessageHeaderAccessor;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.authentication.BadCredentialsException;
-import org.springframework.security.core.authority.SimpleGrantedAuthority;
 
-import java.util.Set;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Transactional;
@@ -41,7 +39,6 @@ import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
-import java.util.Collections;
 import java.util.List;
 import java.util.UUID;
 
@@ -62,6 +59,9 @@ public class BE07WebSocketSyncWorkflowTests {
 
     @Autowired
     private UserRepository userRepository;
+
+    @Autowired
+    private RoleRepository roleRepository;
 
     @Autowired
     private ProviderProfileRepository providerProfileRepository;
@@ -260,7 +260,7 @@ public class BE07WebSocketSyncWorkflowTests {
     void testSubscribe_CustomerOwnBooking_Allowed() {
         StompHeaderAccessor accessor = StompHeaderAccessor.create(StompCommand.SUBSCRIBE);
         accessor.setDestination("/topic/bookings/" + booking1.getId());
-        accessor.setUser(new UsernamePasswordAuthenticationToken(customer1, null, Collections.emptyList()));
+        accessor.setUser(jwtService.authenticate(jwtService.parseAccess(customer1Token)));
         Message<byte[]> message = MessageBuilder.createMessage(new byte[0], accessor.getMessageHeaders());
 
         Message<?> result = stompAuthChannelInterceptor.preSend(message, mockChannel);
@@ -272,7 +272,7 @@ public class BE07WebSocketSyncWorkflowTests {
     void testSubscribe_AssignedProvider_Allowed() {
         StompHeaderAccessor accessor = StompHeaderAccessor.create(StompCommand.SUBSCRIBE);
         accessor.setDestination("/topic/bookings/" + booking1.getId());
-        accessor.setUser(new UsernamePasswordAuthenticationToken(providerUser1, null, Collections.emptyList()));
+        accessor.setUser(jwtService.authenticate(jwtService.parseAccess(provider1Token)));
         Message<byte[]> message = MessageBuilder.createMessage(new byte[0], accessor.getMessageHeaders());
 
         Message<?> result = stompAuthChannelInterceptor.preSend(message, mockChannel);
@@ -284,7 +284,7 @@ public class BE07WebSocketSyncWorkflowTests {
     void testSubscribe_StrangerCustomer_Denied() {
         StompHeaderAccessor accessor = StompHeaderAccessor.create(StompCommand.SUBSCRIBE);
         accessor.setDestination("/topic/bookings/" + booking1.getId());
-        accessor.setUser(new UsernamePasswordAuthenticationToken(customer2, null, Collections.emptyList()));
+        accessor.setUser(jwtService.authenticate(jwtService.parseAccess(customer2Token)));
         Message<byte[]> message = MessageBuilder.createMessage(new byte[0], accessor.getMessageHeaders());
 
         AccessDeniedException ex = assertThrows(AccessDeniedException.class, () ->
@@ -297,7 +297,7 @@ public class BE07WebSocketSyncWorkflowTests {
     void testSubscribe_UnassignedProvider_Denied() {
         StompHeaderAccessor accessor = StompHeaderAccessor.create(StompCommand.SUBSCRIBE);
         accessor.setDestination("/topic/bookings/" + booking1.getId());
-        accessor.setUser(new UsernamePasswordAuthenticationToken(providerUser2, null, Collections.emptyList()));
+        accessor.setUser(jwtService.authenticate(jwtService.parseAccess(provider2Token)));
         Message<byte[]> message = MessageBuilder.createMessage(new byte[0], accessor.getMessageHeaders());
 
         AccessDeniedException ex = assertThrows(AccessDeniedException.class, () ->
@@ -310,7 +310,7 @@ public class BE07WebSocketSyncWorkflowTests {
     void testSubscribe_ProviderOwnOffersTopic_Allowed() {
         StompHeaderAccessor accessor = StompHeaderAccessor.create(StompCommand.SUBSCRIBE);
         accessor.setDestination("/topic/providers/" + providerProfile1.getId() + "/offers");
-        accessor.setUser(new UsernamePasswordAuthenticationToken(providerUser1, null, Collections.emptyList()));
+        accessor.setUser(jwtService.authenticate(jwtService.parseAccess(provider1Token)));
         Message<byte[]> message = MessageBuilder.createMessage(new byte[0], accessor.getMessageHeaders());
 
         Message<?> result = stompAuthChannelInterceptor.preSend(message, mockChannel);
@@ -322,7 +322,7 @@ public class BE07WebSocketSyncWorkflowTests {
     void testSubscribe_ProviderOtherOffersTopic_Denied() {
         StompHeaderAccessor accessor = StompHeaderAccessor.create(StompCommand.SUBSCRIBE);
         accessor.setDestination("/topic/providers/" + providerProfile2.getId() + "/offers");
-        accessor.setUser(new UsernamePasswordAuthenticationToken(providerUser1, null, Collections.emptyList()));
+        accessor.setUser(jwtService.authenticate(jwtService.parseAccess(provider1Token)));
         Message<byte[]> message = MessageBuilder.createMessage(new byte[0], accessor.getMessageHeaders());
 
         assertThrows(AccessDeniedException.class, () ->
@@ -333,17 +333,20 @@ public class BE07WebSocketSyncWorkflowTests {
     @DisplayName("BE07-09B: Admin cố tình subscribe topic cá nhân /topic/bookings/{id} hoặc /topic/providers/{id}/offers -> Bị từ chối 403 (Giới hạn admin đúng phạm vi duyệt hồ sơ)")
     void testSubscribe_AdminRestrictedFromPersonalTopics_Denied() {
         User adminUser = new User();
-        adminUser.setId(UUID.randomUUID());
-        adminUser.setEmail("admin@motofix.test");
+        adminUser.setFullName("Admin");
+        adminUser.setEmail("admin_" + UUID.randomUUID() + "@motofix.test");
+        adminUser.setPhone("09" + UUID.randomUUID().toString().substring(0, 8));
+        adminUser.setPasswordHash("test-only");
         adminUser.setCurrentRole("ADMIN");
         Role adminRole = new Role();
         adminRole.setName("ADMIN");
-        adminUser.setRoles(Set.of(adminRole));
+        adminUser.getRoles().add(roleRepository.findByName("ADMIN").orElseGet(() -> roleRepository.save(adminRole)));
+        String adminToken = jwtService.generateToken(userRepository.save(adminUser));
 
         // 1. Admin subscribe /topic/bookings/{bookingId} -> Bị chặn
         StompHeaderAccessor bookingAccessor = StompHeaderAccessor.create(StompCommand.SUBSCRIBE);
         bookingAccessor.setDestination("/topic/bookings/" + booking1.getId());
-        bookingAccessor.setUser(new UsernamePasswordAuthenticationToken(adminUser, null, List.of(new SimpleGrantedAuthority("ROLE_ADMIN"))));
+        bookingAccessor.setUser(jwtService.authenticate(jwtService.parseAccess(adminToken)));
         Message<byte[]> bookingMsg = MessageBuilder.createMessage(new byte[0], bookingAccessor.getMessageHeaders());
 
         AccessDeniedException ex1 = assertThrows(AccessDeniedException.class, () ->
@@ -353,7 +356,7 @@ public class BE07WebSocketSyncWorkflowTests {
         // 2. Admin subscribe /topic/providers/{id}/offers -> Bị chặn
         StompHeaderAccessor providerAccessor = StompHeaderAccessor.create(StompCommand.SUBSCRIBE);
         providerAccessor.setDestination("/topic/providers/" + providerProfile1.getId() + "/offers");
-        providerAccessor.setUser(new UsernamePasswordAuthenticationToken(adminUser, null, List.of(new SimpleGrantedAuthority("ROLE_ADMIN"))));
+        providerAccessor.setUser(jwtService.authenticate(jwtService.parseAccess(adminToken)));
         Message<byte[]> provMsg = MessageBuilder.createMessage(new byte[0], providerAccessor.getMessageHeaders());
 
         AccessDeniedException ex2 = assertThrows(AccessDeniedException.class, () ->

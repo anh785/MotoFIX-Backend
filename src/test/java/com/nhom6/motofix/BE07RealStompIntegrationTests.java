@@ -392,7 +392,7 @@ public class BE07RealStompIntegrationTests {
         customerHandler.assertSearchAvailabilityUpdated();
 
         // Thợ 1 logout (làm thợ offline và expire offer)
-        authService.logout(provider1);
+        authService.logout(jwtService.parseAccess(provider1Token), null);
 
         // Khách nhận được OFFER_EXPIRED kèm offerId để xóa khỏi màn hình chờ chọn
         SyncEventPayload expiredEvent = customerHandler.poll(5, TimeUnit.SECONDS);
@@ -462,9 +462,16 @@ public class BE07RealStompIntegrationTests {
     void testOldSession_AfterLogout_Rejected() throws Exception {
         // Lấy token của khách
         String oldToken = customerToken;
+        StompSession openSession = connectStomp(oldToken);
 
-        // Khách đăng xuất -> tokenVersion tăng lên
-        authService.logout(customer);
+        // Khách đăng xuất -> phiên hiện tại bị thu hồi
+        authService.logout(jwtService.parseAccess(customerToken), null);
+
+        assertTimeoutPreemptively(java.time.Duration.ofSeconds(12), () -> {
+            while (openSession.isConnected()) {
+                Thread.sleep(50);
+            }
+        });
 
         // Thử kết nối STOMP bằng token cũ
         assertThrows(Exception.class, () -> connectStomp(oldToken),

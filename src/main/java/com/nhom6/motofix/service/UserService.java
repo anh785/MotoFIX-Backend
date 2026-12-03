@@ -142,13 +142,14 @@ public class UserService {
      * PATCH /api/users/me/current-role
      */
     @Transactional
-    public SwitchRoleResponse switchRole(User currentUser, SwitchRoleRequest request) {
-        if (currentUser == null) {
+    public SwitchRoleResponse switchRole(JwtService.Access access, SwitchRoleRequest request) {
+        if (access == null) {
             throw new UnauthorizedException("User is not authenticated");
         }
 
-        User user = userRepository.findById(currentUser.getId())
-                .orElseThrow(() -> new ResourceNotFoundException("User not found"));
+        User user = userRepository.findByIdWithLock(access.userId())
+                .filter(candidate -> jwtService.isValid(access, candidate))
+                .orElseThrow(() -> new UnauthorizedException("Invalid login session"));
 
         String targetRole = request.targetRole().trim().toUpperCase();
         if (!"CUSTOMER".equals(targetRole) && !"PROVIDER".equals(targetRole)) {
@@ -200,7 +201,7 @@ public class UserService {
         user.setCurrentRole(targetRole);
         userRepository.save(user);
 
-        String newToken = jwtService.generateToken(user);
+        String newToken = jwtService.generateToken(user, access.sessionId());
         log.info("User {} switched currentRole to {}", user.getId(), targetRole);
 
         return new SwitchRoleResponse(targetRole, newToken, "Chuyển vai trò thành công");

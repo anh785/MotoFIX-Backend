@@ -822,6 +822,7 @@ class ProviderProfileWorkflowTests {
 
         // 2. Thợ đăng xuất
         mockMvc.perform(post("/api/auth/logout")
+                        .header("X-MotoFix-CSRF", "1")
                         .header("Authorization", "Bearer " + applicantToken))
                 .andExpect(status().isOk());
 

@@ -15,7 +15,7 @@ public class MockEmailService implements EmailService {
     public void sendPasswordResetEmail(String toEmail, String resetToken) {
         String normalizedEmail = toEmail != null ? toEmail.trim().toLowerCase() : "";
         latestTokens.put(normalizedEmail, resetToken);
-        log.info("[TEST-DOUBLE EMAIL SERVICE] Password reset email queued for {} with token {}", normalizedEmail, resetToken);
+        log.info("[TEST-DOUBLE EMAIL SERVICE] Password reset email queued");
     }
 
     public String getLatestToken(String email) {
