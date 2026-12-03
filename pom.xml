@@ -138,6 +138,7 @@
 				<configuration>
 					<!-- Several cached Spring test contexts share the configured database. -->
 					<systemPropertyVariables>
+						<spring.profiles.active>test</spring.profiles.active>
 						<spring.datasource.hikari.maximum-pool-size>4</spring.datasource.hikari.maximum-pool-size>
 						<spring.datasource.hikari.minimum-idle>0</spring.datasource.hikari.minimum-idle>
 					</systemPropertyVariables>
@@ -146,6 +147,11 @@
 			<plugin>
 				<groupId>org.springframework.boot</groupId>
 				<artifactId>spring-boot-maven-plugin</artifactId>
+				<configuration>
+					<profiles>
+						<profile>dev</profile>
+					</profiles>
+				</configuration>
 			</plugin>
 			<plugin>
 				<groupId>org.apache.maven.plugins</groupId>
