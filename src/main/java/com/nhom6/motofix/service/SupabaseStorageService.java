@@ -7,12 +7,15 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.ParameterizedTypeReference;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
+import org.springframework.http.client.JdkClientHttpRequestFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.io.IOException;
+import java.net.http.HttpClient;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -40,7 +43,18 @@ public class SupabaseStorageService {
     @Value("${spring.supabase.bucket-provider-documents:provider-documents}")
     private String providerDocumentsBucket;
 
-    private final RestClient restClient = RestClient.create();
+    private final RestClient restClient = createRestClient();
+
+    private static RestClient createRestClient() {
+        HttpClient httpClient = HttpClient.newBuilder()
+                .connectTimeout(Duration.ofSeconds(10))
+                .build();
+        JdkClientHttpRequestFactory requestFactory = new JdkClientHttpRequestFactory(httpClient);
+        requestFactory.setReadTimeout(Duration.ofSeconds(60));
+        return RestClient.builder()
+                .requestFactory(requestFactory)
+                .build();
+    }
 
     public String uploadImage(MultipartFile file) throws IOException {
         validate(file, MAX_IMAGE_SIZE, "image/");
@@ -250,7 +264,8 @@ public class SupabaseStorageService {
                 .header(HttpHeaders.AUTHORIZATION, "Bearer " + supabaseKey)
                 .header("apikey", supabaseKey)
                 .contentType(mediaType)
-                .body(file.getBytes())
+                .contentLength(file.getSize())
+                .body(file.getResource())
                 .retrieve()
                 .toBodilessEntity();
 

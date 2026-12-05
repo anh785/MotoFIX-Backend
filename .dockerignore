@@ -1,0 +1,15 @@
+.env
+.env.*
+.git
+.gitignore
+.gitattributes
+.idea
+.vscode
+target/
+docs/
+*.md
+*.log
+*.iml
+mvnw.cmd
+.DS_Store
+Thumbs.db
