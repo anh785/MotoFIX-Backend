@@ -31,7 +31,6 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.time.LocalDateTime;
 import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
@@ -49,7 +48,7 @@ public class AuthService {
     private final UserService userService;
     private final ProviderProfileRepository providerProfileRepository;
     private final BookingOfferRepository bookingOfferRepository;
-    private final EmailService emailService;
+    private final PasswordRecoveryService passwordRecovery;
     private final WebSocketSyncService webSocketSyncService;
     private final AuthSessionService sessions;
 
@@ -231,72 +230,12 @@ public class AuthService {
         return new MessageResponse("Logged out successfully");
     }
 
-    /**
-     * API: Quên mật khẩu qua email từ trang login
-     * Tạo mã reset token có thời hạn 15 phút và gửi qua EmailService (test double)
-     */
-    @Transactional
     public MessageResponse forgotPassword(ForgotPasswordRequest request) {
-        String email = request.email().trim().toLowerCase();
-
-        User user = userRepository.findByEmailWithLock(email)
-                .orElseThrow(() -> new ResourceNotFoundException("Email does not exist"));
-
-        if ("locked".equalsIgnoreCase(user.getStatus())) {
-            throw new UnauthorizedException("Account is locked");
-        }
-
-        String resetToken = UUID.randomUUID().toString();
-        user.setPasswordResetToken(resetToken);
-        user.setPasswordResetTokenExpiry(LocalDateTime.now().plusMinutes(15));
-        userRepository.save(user);
-
-        emailService.sendPasswordResetEmail(email, resetToken);
-        log.info("Generated password reset token for user {}", user.getId());
-
-        return new MessageResponse("Password reset instructions have been sent to your email");
+        return passwordRecovery.requestCode(request);
     }
 
-    /**
-     * API: Hoàn tất đặt lại mật khẩu bằng reset token nhận từ email
-     */
-    @Transactional
     public MessageResponse resetPasswordWithToken(ResetPasswordWithTokenRequest request) {
-        String email = request.email().trim().toLowerCase();
-
-        User user = userRepository.findByEmailWithLock(email)
-                .orElseThrow(() -> new ResourceNotFoundException("Email does not exist"));
-
-        if ("locked".equalsIgnoreCase(user.getStatus())) {
-            throw new UnauthorizedException("Account is locked");
-        }
-
-        if (user.getPasswordResetToken() == null || !user.getPasswordResetToken().equals(request.token().trim())) {
-            throw new BadRequestException("Invalid or expired password reset token");
-        }
-
-        if (user.getPasswordResetTokenExpiry() == null || LocalDateTime.now().isAfter(user.getPasswordResetTokenExpiry())) {
-            throw new BadRequestException("Password reset token has expired");
-        }
-
-        if (!request.newPassword().equals(request.confirmPassword())) {
-            throw new BadRequestException("New password and confirmation password do not match");
-        }
-
-        if (passwordEncoder.matches(request.newPassword(), user.getPasswordHash())) {
-            throw new BadRequestException("New password must not be the same as the current password");
-        }
-
-        user.setPasswordHash(passwordEncoder.encode(request.newPassword()));
-        user.setPasswordResetToken(null);
-        user.setPasswordResetTokenExpiry(null);
-
-        sessions.invalidateAll(user);
-
-        userRepository.save(user);
-        log.info("User {} reset password with token successfully", user.getId());
-
-        return new MessageResponse("Password has been reset successfully");
+        return passwordRecovery.resetPassword(request);
     }
 
     /**

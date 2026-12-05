@@ -32,7 +32,9 @@ import com.nhom6.motofix.repository.UserRepository;
 import com.nhom6.motofix.security.JwtService;
 import com.nhom6.motofix.service.AuthService;
 import com.nhom6.motofix.service.BookingService;
-import com.nhom6.motofix.service.MockEmailService;
+import com.nhom6.motofix.service.EmailService;
+import org.mockito.ArgumentCaptor;
+import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
 import com.nhom6.motofix.service.UserService;
 import com.nhom6.motofix.controller.AuthController;
 import com.nhom6.motofix.controller.UserController;
@@ -54,6 +56,10 @@ import static org.springframework.security.test.web.servlet.setup.SecurityMockMv
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.verify;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
@@ -104,8 +110,11 @@ class AuthAndUserWorkflowTests {
     @Autowired
     private ProviderProfileRepository providerProfileRepository;
 
-    @Autowired
-    private MockEmailService mockEmailService;
+    @MockitoBean
+    private EmailService emailService;
+
+    @MockitoBean(name = "passwordResetExecutor")
+    private ThreadPoolTaskExecutor passwordResetExecutor;
 
     @Autowired
     private BookingService bookingService;
@@ -461,7 +470,11 @@ class AuthAndUserWorkflowTests {
     @Test
     @DisplayName("BE01: Quên mật khẩu qua email (Test Double) và đặt lại mật khẩu bằng token")
     void testForgotPasswordAndResetWithToken_Success() throws Exception {
-        mockEmailService.clear();
+        // Run delivery on the test thread so it sees the rollback-only fixture transaction.
+        doAnswer(invocation -> {
+            invocation.getArgument(0, Runnable.class).run();
+            return null;
+        }).when(passwordResetExecutor).execute(any(Runnable.class));
 
         // 1. Gửi yêu cầu quên mật khẩu
         mockMvc.perform(post("/api/auth/forgot-password")
@@ -470,8 +483,10 @@ class AuthAndUserWorkflowTests {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.message").exists());
 
-        String resetToken = mockEmailService.getLatestToken(testUser.getEmail());
-        assertNotNull(resetToken, "Reset token must be delivered via EmailService test double");
+        var code = ArgumentCaptor.forClass(String.class);
+        verify(emailService).sendPasswordResetEmail(eq(testUser.getEmail()), code.capture());
+        String resetToken = code.getValue();
+        assertTrue(resetToken.matches("[0-9]{6}"));
 
         // 2. Thử đặt lại mật khẩu với token sai -> 400 Bad Request
         ResetPasswordWithTokenRequest badTokenReq = new ResetPasswordWithTokenRequest(

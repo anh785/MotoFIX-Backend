@@ -8,6 +8,7 @@ import com.nhom6.motofix.dto.request.SwitchRoleRequest;
 import com.nhom6.motofix.entity.Role;
 import com.nhom6.motofix.entity.User;
 import com.nhom6.motofix.exception.ConflictException;
+import com.nhom6.motofix.exception.BadRequestException;
 import com.nhom6.motofix.exception.UnauthorizedException;
 import com.nhom6.motofix.mapper.UserMapper;
 import com.nhom6.motofix.repository.AuthSessionRepository;
@@ -21,18 +22,23 @@ import com.nhom6.motofix.security.JwtService;
 import com.nhom6.motofix.service.AuthService;
 import com.nhom6.motofix.service.AuthSessionService;
 import com.nhom6.motofix.service.EmailService;
+import com.nhom6.motofix.service.PasswordRecoveryService;
 import com.nhom6.motofix.service.UserService;
 import com.nhom6.motofix.service.WebSocketSyncService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.springframework.mail.MailSendException;
 import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.SimpleTransactionStatus;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDateTime;
+import java.time.ZoneOffset;
 import java.util.Base64;
 import java.util.HexFormat;
 import java.util.Optional;
@@ -58,8 +64,12 @@ class RefreshTokenServiceTests {
     private final ProviderProfileRepository providers = mock(ProviderProfileRepository.class);
     private final BookingOfferRepository offers = mock(BookingOfferRepository.class);
     private final WebSocketSyncService events = mock(WebSocketSyncService.class);
+    private final EmailService mail = mock(EmailService.class);
+    private final PlatformTransactionManager transactions = mock(PlatformTransactionManager.class);
+    private final PasswordRecoveryService recovery = new PasswordRecoveryService(users, passwords, sessions, mail,
+            Runnable::run, transactions, Base64.getEncoder().encodeToString(new byte[32]));
     private final AuthService auth = new AuthService(mock(UserMapper.class), users, mock(RoleRepository.class),
-            passwords, jwt, bookingGuard, providers, offers, mock(EmailService.class), events, sessions);
+            passwords, jwt, bookingGuard, providers, offers, recovery, events, sessions);
 
     @BeforeEach
     void setUp() {
@@ -70,6 +80,7 @@ class RefreshTokenServiceTests {
         when(users.findByIdWithLock(user.getId())).thenReturn(Optional.of(user));
         when(users.findByEmailWithLock(user.getEmail())).thenReturn(Optional.of(user));
         when(passwords.matches("correct", "encoded")).thenReturn(true);
+        when(transactions.getTransaction(any())).thenAnswer(invocation -> new SimpleTransactionStatus());
     }
 
     @Test
@@ -209,14 +220,87 @@ class RefreshTokenServiceTests {
 
     @Test
     void passwordRecoveryOnlyRevokesOnSuccessfulReset() {
-        auth.forgotPassword(new ForgotPasswordRequest(user.getEmail()));
+        String code = requestRecoveryCode();
         verifyNoInteractions(repository);
         assertEquals(0, user.getTokenVersion());
-        user.setPasswordResetTokenExpiry(LocalDateTime.now().plusMinutes(2));
-        auth.resetPasswordWithToken(new ResetPasswordWithTokenRequest(user.getEmail(),
-                user.getPasswordResetToken(), "newPass", "newPass"));
+        assertNotEquals(code, user.getPasswordResetToken());
+        resetWith(code);
+        assertNull(user.getPasswordResetToken());
+        assertNull(user.getPasswordResetTokenExpiry());
+        assertThrows(BadRequestException.class, () -> resetWith(code));
         assertEquals(1, user.getTokenVersion());
         verify(repository).revokeAll(eq(user.getId()), any());
+    }
+
+    @Test
+    void passwordRecoveryThrottlesResendsAndReplacesPreviousCode() {
+        String first = requestRecoveryCode();
+        auth.forgotPassword(new ForgotPasswordRequest(user.getEmail()));
+        verify(mail, times(1)).sendPasswordResetEmail(anyString(), anyString());
+
+        user.setPasswordResetTokenExpiry(LocalDateTime.now(ZoneOffset.UTC).plusMinutes(13));
+        clearInvocations(mail);
+        String second = requestRecoveryCode();
+        assertNotEquals(first, second);
+        assertThrows(BadRequestException.class, () -> resetWith(first));
+        resetWith(second);
+    }
+
+    @Test
+    void passwordRecoveryLimitsTotalSendsInOneHour() {
+        var request = new ForgotPasswordRequest(user.getEmail());
+        for (int send = 0; send < 6; send++) {
+            auth.forgotPassword(request);
+            user.setPasswordResetTokenExpiry(LocalDateTime.now(ZoneOffset.UTC).plusMinutes(13));
+        }
+        verify(mail, times(5)).sendPasswordResetEmail(anyString(), anyString());
+    }
+
+    @Test
+    void passwordRecoveryRejectsExpiredCodesAndLocksAfterFiveWrongAttempts() {
+        String code = requestRecoveryCode();
+        user.setPasswordResetTokenExpiry(LocalDateTime.now(ZoneOffset.UTC).minusSeconds(1));
+        assertEquals("Password reset token has expired",
+                assertThrows(BadRequestException.class, () -> resetWith(code)).getMessage());
+
+        clearInvocations(mail);
+        String current = requestRecoveryCode();
+        String wrong = current.equals("000000") ? "000001" : "000000";
+        for (int attempt = 0; attempt < 5; attempt++) {
+            assertThrows(BadRequestException.class, () -> resetWith(wrong));
+        }
+        assertThrows(BadRequestException.class, () -> resetWith(current));
+        verifyNoInteractions(repository);
+    }
+
+    @Test
+    void passwordRecoveryMasksAccountStateAndSmtpFailure() {
+        var unknown = auth.forgotPassword(new ForgotPasswordRequest("unknown@example.test"));
+        user.setStatus("locked");
+        var locked = auth.forgotPassword(new ForgotPasswordRequest(user.getEmail()));
+        assertEquals(unknown, locked);
+        verifyNoInteractions(mail);
+
+        user.setStatus("active");
+        doThrow(new MailSendException("Test delivery failure")).when(mail).sendPasswordResetEmail(anyString(), anyString());
+        var failed = auth.forgotPassword(new ForgotPasswordRequest(user.getEmail()));
+        assertEquals(unknown, failed);
+        var code = ArgumentCaptor.forClass(String.class);
+        verify(mail).sendPasswordResetEmail(eq(user.getEmail()), code.capture());
+        assertThrows(BadRequestException.class, () -> resetWith(code.getValue()));
+        verifyNoInteractions(repository);
+    }
+
+    private String requestRecoveryCode() {
+        auth.forgotPassword(new ForgotPasswordRequest(user.getEmail()));
+        var code = ArgumentCaptor.forClass(String.class);
+        verify(mail).sendPasswordResetEmail(eq(user.getEmail()), code.capture());
+        assertTrue(code.getValue().matches("[0-9]{6}"));
+        return code.getValue();
+    }
+
+    private void resetWith(String code) {
+        auth.resetPasswordWithToken(new ResetPasswordWithTokenRequest(user.getEmail(), code, "newPass", "newPass"));
     }
 
     @Test
