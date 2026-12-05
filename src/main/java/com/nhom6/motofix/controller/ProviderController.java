@@ -10,6 +10,8 @@ import com.nhom6.motofix.dto.respond.ProviderProfileResponse;
 import com.nhom6.motofix.dto.respond.PublicProviderProfileResponse;
 import com.nhom6.motofix.dto.respond.ProviderRevenueResponse;
 import com.nhom6.motofix.dto.respond.ReviewResponse;
+import com.nhom6.motofix.dto.respond.SignedDocumentUrlResponse;
+import com.nhom6.motofix.dto.respond.UploadProviderDocumentResponse;
 import com.nhom6.motofix.entity.User;
 import com.nhom6.motofix.enums.BookingStatus;
 import com.nhom6.motofix.service.ProviderService;
@@ -22,11 +24,14 @@ import org.springframework.data.domain.Sort;
 import org.springframework.data.web.PageableDefault;
 import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.multipart.MultipartFile;
 
+import java.io.IOException;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.UUID;
@@ -37,6 +42,24 @@ import java.util.UUID;
 public class ProviderController {
     private final ProviderService providerService;
     private final ReviewService reviewService;
+
+    @PostMapping(value = "/documents", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    public ResponseEntity<UploadProviderDocumentResponse> uploadDocument(
+            @AuthenticationPrincipal User user,
+            @RequestPart("file") MultipartFile file
+    ) throws IOException {
+        return ResponseEntity.ok(providerService.uploadProviderDocument(user, file));
+    }
+
+    @GetMapping("/me/documents/{docType}/signed-url")
+    public ResponseEntity<SignedDocumentUrlResponse> getMyDocumentSignedUrl(
+            @AuthenticationPrincipal User user,
+            @PathVariable String docType
+    ) {
+        return ResponseEntity.ok()
+                .cacheControl(org.springframework.http.CacheControl.noStore())
+                .body(providerService.getMyDocumentSignedUrl(user, docType));
+    }
 
     @PostMapping("/register")
     public ResponseEntity<ProviderProfileResponse> uploadProfile(

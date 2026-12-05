@@ -1,5 +1,6 @@
 package com.nhom6.motofix.repository;
 
+import com.nhom6.motofix.dto.respond.ProviderProfileResponse;
 import com.nhom6.motofix.entity.NearbyProviderView;
 import com.nhom6.motofix.entity.ProviderProfile;
 import com.nhom6.motofix.enums.ApprovalStatus;
@@ -20,6 +21,35 @@ public interface ProviderProfileRepository extends JpaRepository<ProviderProfile
 
     Page<ProviderProfile> findByApprovalStatus(
             ApprovalStatus approvalStatus,
+            Pageable pageable
+    );
+
+    @Query(
+        value = """
+            SELECT new com.nhom6.motofix.dto.respond.ProviderProfileResponse(
+                p.id,
+                p.businessName,
+                p.idDocumentUrl,
+                p.businessLicenseUrl,
+                p.address,
+                p.baseLat,
+                p.baseLng,
+                p.serviceRadiusKm,
+                p.approvalStatus,
+                p.rejectionReason,
+                p.isActive,
+                p.ratingAvg,
+                p.ratingCount,
+                p.createdAt,
+                p.updatedAt
+            )
+            FROM ProviderProfile p
+            WHERE p.approvalStatus = :status
+            """,
+        countQuery = "SELECT COUNT(p) FROM ProviderProfile p WHERE p.approvalStatus = :status"
+    )
+    Page<ProviderProfileResponse> findByApprovalStatusAsResponse(
+            @Param("status") ApprovalStatus status,
             Pageable pageable
     );
 

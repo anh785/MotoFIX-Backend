@@ -1,7 +1,10 @@
 package com.nhom6.motofix.service;
 
 import com.nhom6.motofix.dto.respond.UploadMediaResponse;
+import com.nhom6.motofix.dto.respond.UploadProviderDocumentResponse;
+import com.nhom6.motofix.exception.BadRequestException;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.core.ParameterizedTypeReference;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Service;
@@ -9,8 +12,10 @@ import org.springframework.web.client.RestClient;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 @Service
@@ -31,6 +36,9 @@ public class SupabaseStorageService {
 
     @Value("${spring.supabase.bucket-videos}")
     private String videoBucket;
+
+    @Value("${spring.supabase.bucket-provider-documents:provider-documents}")
+    private String providerDocumentsBucket;
 
     private final RestClient restClient = RestClient.create();
 
@@ -103,6 +111,127 @@ public class SupabaseStorageService {
             return com.nhom6.motofix.enums.MediaType.VIDEO;
         }
         throw new IllegalArgumentException("Only image or video files are allowed");
+    }
+
+    public UploadProviderDocumentResponse uploadProviderDocument(UUID userId, MultipartFile file)
+            throws IOException {
+        if (userId == null) {
+            throw new IllegalArgumentException("User ID is required");
+        }
+        if (file == null || file.isEmpty()) {
+            throw new BadRequestException("File is empty");
+        }
+        if (file.getSize() > MAX_IMAGE_SIZE) {
+            throw new BadRequestException("File is too large (max " + (MAX_IMAGE_SIZE / 1024 / 1024) + " MB)");
+        }
+
+        String contentType = file.getContentType();
+        String extension = getFileExtension(file.getOriginalFilename());
+        if (contentType == null || !isAllowedImageMime(contentType)) {
+            throw new BadRequestException("Unsupported image type");
+        }
+        MediaType mediaType = getImageMediaType(extension);
+        byte[] bytes = file.getBytes();
+        if (!matchesImageMagicBytes(bytes, extension)) {
+            throw new BadRequestException("Nội dung tệp ảnh không khớp định dạng JPG, PNG hoặc WebP.");
+        }
+
+        String storedName = UUID.randomUUID() + extension;
+        String relativePath = userId + "/" + storedName;
+        String uploadUrl = String.format(
+                "%s/storage/v1/object/%s/%s",
+                supabaseUrl,
+                providerDocumentsBucket,
+                relativePath
+        );
+
+        restClient.post()
+                .uri(uploadUrl)
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + supabaseKey)
+                .header("apikey", supabaseKey)
+                .contentType(mediaType)
+                .body(bytes)
+                .retrieve()
+                .toBodilessEntity();
+
+        return new UploadProviderDocumentResponse(providerDocumentsBucket + "/" + relativePath, "IMAGE");
+    }
+
+    public String createProviderDocumentSignedUrl(String storedPath, int expiresInSeconds) {
+        if (storedPath == null || storedPath.isBlank()) {
+            throw new BadRequestException("Document path is missing");
+        }
+        String prefix = providerDocumentsBucket + "/";
+        if (!storedPath.startsWith(prefix) || storedPath.contains("..") || storedPath.contains("\\")
+                || storedPath.contains("?") || storedPath.contains("#")) {
+            throw new BadRequestException("Invalid private document path");
+        }
+        String relativePath = storedPath.substring(prefix.length());
+        if (relativePath.isBlank() || relativePath.startsWith("/")) {
+            throw new BadRequestException("Invalid private document path");
+        }
+
+        int ttl = Math.max(30, Math.min(expiresInSeconds, 600));
+        String signEndpoint = String.format(
+                "%s/storage/v1/object/sign/%s/%s",
+                supabaseUrl,
+                providerDocumentsBucket,
+                relativePath
+        );
+
+        Map<String, Object> body = restClient.post()
+                .uri(signEndpoint)
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + supabaseKey)
+                .header("apikey", supabaseKey)
+                .contentType(MediaType.APPLICATION_JSON)
+                .body(Map.of("expiresIn", ttl))
+                .retrieve()
+                .body(new ParameterizedTypeReference<Map<String, Object>>() {});
+
+        Object signedRaw = body == null ? null : body.get("signedURL");
+        if (!(signedRaw instanceof String signedPath) || signedPath.isBlank()) {
+            throw new IllegalStateException("Supabase did not return a signedURL");
+        }
+        if (signedPath.startsWith("http://") || signedPath.startsWith("https://")) {
+            return signedPath;
+        }
+        String normalizedSignedPath = signedPath.startsWith("/") ? signedPath : "/" + signedPath;
+        return supabaseUrl + "/storage/v1" + normalizedSignedPath;
+    }
+
+    public boolean isPrivateProviderDocumentPath(String value) {
+        return value != null && value.startsWith(providerDocumentsBucket + "/");
+    }
+
+    private boolean isAllowedImageMime(String contentType) {
+        String lower = contentType.toLowerCase();
+        return lower.equals("image/jpeg")
+                || lower.equals("image/jpg")
+                || lower.equals("image/png")
+                || lower.equals("image/webp");
+    }
+
+    private boolean matchesImageMagicBytes(byte[] bytes, String extension) {
+        if (bytes == null) return false;
+        return switch (extension) {
+            case ".jpg", ".jpeg" -> bytes.length >= 3
+                    && (bytes[0] & 0xFF) == 0xFF
+                    && (bytes[1] & 0xFF) == 0xD8
+                    && (bytes[2] & 0xFF) == 0xFF;
+            case ".png" -> bytes.length >= 8
+                    && (bytes[0] & 0xFF) == 0x89
+                    && bytes[1] == 0x50
+                    && bytes[2] == 0x4E
+                    && bytes[3] == 0x47
+                    && bytes[4] == 0x0D
+                    && bytes[5] == 0x0A
+                    && bytes[6] == 0x1A
+                    && bytes[7] == 0x0A;
+            case ".webp" -> bytes.length >= 12
+                    && "RIFF".equals(new String(bytes, 0, 4, StandardCharsets.US_ASCII))
+                    && "WEBP".equals(new String(bytes, 8, 4, StandardCharsets.US_ASCII));
+            default -> false;
+        };
     }
 
     private String upload(MultipartFile file, String bucket, String extension, MediaType mediaType)

@@ -2,6 +2,8 @@ package com.nhom6.motofix.config;
 
 import com.nhom6.motofix.websocket.StompAuthChannelInterceptor;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.messaging.Message;
 import org.springframework.messaging.MessageChannel;
@@ -9,6 +11,7 @@ import org.springframework.messaging.MessageHandler;
 import org.springframework.messaging.simp.config.ChannelRegistration;
 import org.springframework.messaging.simp.config.MessageBrokerRegistry;
 import org.springframework.messaging.support.ExecutorChannelInterceptor;
+import org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler;
 import org.springframework.web.cors.CorsConfiguration;
 import org.springframework.web.socket.config.annotation.EnableWebSocketMessageBroker;
 import org.springframework.web.socket.config.annotation.StompEndpointRegistry;
@@ -22,6 +25,22 @@ public class WebSocketConfig implements WebSocketMessageBrokerConfigurer {
 
     private final StompAuthChannelInterceptor stompAuthChannelInterceptor;
     private final CorsConfiguration authCorsConfiguration;
+
+    @Value("${websocket.heartbeat.send-ms:10000}")
+    private long heartbeatSendMs;
+
+    @Value("${websocket.heartbeat.receive-ms:10000}")
+    private long heartbeatReceiveMs;
+
+    @Bean(name = "wsHeartbeatTaskScheduler")
+    public ThreadPoolTaskScheduler wsHeartbeatTaskScheduler() {
+        ThreadPoolTaskScheduler scheduler = new ThreadPoolTaskScheduler();
+        scheduler.setPoolSize(2);
+        scheduler.setThreadNamePrefix("ws-heartbeat-");
+        scheduler.setRemoveOnCancelPolicy(true);
+        scheduler.initialize();
+        return scheduler;
+    }
 
     @Override
     public void registerStompEndpoints(StompEndpointRegistry registry) {
@@ -38,8 +57,10 @@ public class WebSocketConfig implements WebSocketMessageBrokerConfigurer {
 
     @Override
     public void configureMessageBroker(MessageBrokerRegistry registry) {
-        // Tiền tố cho các kênh phân phối sự kiện đồng bộ
-        registry.enableSimpleBroker("/topic", "/queue");
+        // Tiền tố cho các kênh phân phối sự kiện đồng bộ, bật STOMP heartbeat hai chiều
+        registry.enableSimpleBroker("/topic", "/queue")
+                .setHeartbeatValue(new long[]{heartbeatSendMs, heartbeatReceiveMs})
+                .setTaskScheduler(wsHeartbeatTaskScheduler());
 
         // Tiền tố cho các message gửi từ client lên ứng dụng (nếu có)
         registry.setApplicationDestinationPrefixes("/app");

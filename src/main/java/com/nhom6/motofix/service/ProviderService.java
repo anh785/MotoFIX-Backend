@@ -10,6 +10,8 @@ import com.nhom6.motofix.dto.respond.ProviderLocationResponse;
 import com.nhom6.motofix.dto.respond.ProviderProfileResponse;
 import com.nhom6.motofix.dto.respond.PublicProviderProfileResponse;
 import com.nhom6.motofix.dto.respond.ProviderRevenueResponse;
+import com.nhom6.motofix.dto.respond.SignedDocumentUrlResponse;
+import com.nhom6.motofix.dto.respond.UploadProviderDocumentResponse;
 import com.nhom6.motofix.entity.Booking;
 import com.nhom6.motofix.entity.BookingOffer;
 import com.nhom6.motofix.entity.ProviderLocation;
@@ -34,11 +36,16 @@ import com.nhom6.motofix.repository.UserRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.multipart.MultipartFile;
 import org.springframework.web.server.ResponseStatusException;
+
+import java.io.IOException;
 
 import java.math.BigDecimal;
 import java.time.Clock;
@@ -74,12 +81,16 @@ public class ProviderService {
     private final UserRepository userRepository;
     private final BookingMapper bookingMapper;
     private final WebSocketSyncService webSocketSyncService;
+    private final SupabaseStorageService supabaseStorageService;
 
     @Value("${provider.location.max-age:120s}")
     private Duration locationMaxAge;
 
     @Value("${provider.location.max-accuracy-m:100.0}")
     private double locationMaxAccuracyM;
+
+    @Value("${spring.supabase.signed-url-ttl-seconds:120}")
+    private int signedUrlTtlSeconds;
 
     private Clock clock = Clock.systemDefaultZone();
 
@@ -105,8 +116,13 @@ public class ProviderService {
             throw new BadRequestException("Profile already existed");
         }
 
+        String sanitizedIdDoc = sanitizeAndAuthorizeDocRef(userId, request.idDocumentUrl(), true);
+        String sanitizedLicense = sanitizeAndAuthorizeDocRef(userId, request.businessLicenseUrl(), false);
+
         // Tạo entity từ request và lưu vào repository
         var providerProfile = providerProfileMapper.toEntity(request);
+        providerProfile.setIdDocumentUrl(sanitizedIdDoc);
+        providerProfile.setBusinessLicenseUrl(sanitizedLicense);
         providerProfile.setUser(user);
         providerProfile.setAddress(request.address());
         providerProfile.setApprovalStatus(ApprovalStatus.PENDING);
@@ -115,6 +131,76 @@ public class ProviderService {
         providerProfileRepository.save(providerProfile);
 
         return providerProfileMapper.toResponse(providerProfile);
+    }
+
+    public UploadProviderDocumentResponse uploadProviderDocument(User user, MultipartFile file)
+            throws IOException {
+        if (user == null || user.getId() == null) {
+            throw new UnauthorizedException("Vui lòng đăng nhập để thực hiện thao tác này");
+        }
+        return supabaseStorageService.uploadProviderDocument(user.getId(), file);
+    }
+
+    @Transactional(readOnly = true)
+    public SignedDocumentUrlResponse getMyDocumentSignedUrl(User user, String docType) {
+        if (user == null || user.getId() == null) {
+            throw new UnauthorizedException("Vui lòng đăng nhập để thực hiện thao tác này");
+        }
+        ProviderProfile provider = providerProfileRepository.findByUserId(user.getId())
+                .orElseThrow(() -> new ResourceNotFoundException("Hồ sơ thợ không tồn tại"));
+        return buildSignedUrlForProfile(provider, docType);
+    }
+
+    @Transactional(readOnly = true)
+    public SignedDocumentUrlResponse getAdminDocumentSignedUrl(UUID providerId, String docType) {
+        ProviderProfile provider = providerProfileRepository.findById(providerId)
+                .orElseThrow(() -> new ResourceNotFoundException("Provider not found"));
+        return buildSignedUrlForProfile(provider, docType);
+    }
+
+    private SignedDocumentUrlResponse buildSignedUrlForProfile(ProviderProfile provider, String docType) {
+        String storedPath;
+        if ("id-document".equalsIgnoreCase(docType)) {
+            storedPath = provider.getIdDocumentUrl();
+        } else if ("business-license".equalsIgnoreCase(docType)) {
+            storedPath = provider.getBusinessLicenseUrl();
+        } else {
+            throw new BadRequestException("Loại giấy tờ không hợp lệ");
+        }
+
+        if (storedPath == null || storedPath.isBlank()) {
+            throw new ResourceNotFoundException("Hồ sơ chưa cung cấp giấy tờ này");
+        }
+        if (!supabaseStorageService.isPrivateProviderDocumentPath(storedPath)) {
+            throw new BadRequestException("Giấy tờ này không sử dụng đường dẫn kho riêng tư");
+        }
+
+        String signedUrl = supabaseStorageService.createProviderDocumentSignedUrl(storedPath, signedUrlTtlSeconds);
+        return new SignedDocumentUrlResponse(signedUrl, signedUrlTtlSeconds);
+    }
+
+    private String sanitizeAndAuthorizeDocRef(UUID userId, String rawValue, boolean required) {
+        if (rawValue == null || rawValue.isBlank()) {
+            if (required) {
+                throw new BadRequestException("idDocumentUrl không được để trống");
+            }
+            return null;
+        }
+        String trimmed = rawValue.trim();
+        if (trimmed.contains("/object/sign/") || trimmed.contains("token=")) {
+            throw new BadRequestException("Không được lưu Signed URL có thời hạn vào hồ sơ.");
+        }
+        if (supabaseStorageService.isPrivateProviderDocumentPath(trimmed)) {
+            if (trimmed.contains("..") || trimmed.contains("\\")) {
+                throw new BadRequestException("Đường dẫn giấy tờ không hợp lệ");
+            }
+            String expectedOwnerPrefix = "provider-documents/" + userId + "/";
+            if (!trimmed.startsWith(expectedOwnerPrefix)) {
+                throw new org.springframework.security.access.AccessDeniedException(
+                        "Bạn không có quyền sử dụng đường dẫn giấy tờ của tài khoản khác");
+            }
+        }
+        return trimmed;
     }
 
     @Transactional(readOnly = true)
@@ -160,10 +246,13 @@ public class ProviderService {
             throw new BadRequestException("Không thể cập nhật hồ sơ khi đang có đơn hàng đang trong quá trình xử lý.");
         }
 
+        String sanitizedIdDoc = sanitizeAndAuthorizeDocRef(user.getId(), request.idDocumentUrl(), true);
+        String sanitizedLicense = sanitizeAndAuthorizeDocRef(user.getId(), request.businessLicenseUrl(), false);
+
         // Cập nhật các thông tin được phép sửa
         provider.setBusinessName(request.businessName());
-        provider.setIdDocumentUrl(request.idDocumentUrl());
-        provider.setBusinessLicenseUrl(request.businessLicenseUrl());
+        provider.setIdDocumentUrl(sanitizedIdDoc);
+        provider.setBusinessLicenseUrl(sanitizedLicense);
         provider.setAddress(request.address());
         provider.setBaseLat(request.baseLat());
         provider.setBaseLng(request.baseLng());
@@ -338,12 +427,16 @@ public class ProviderService {
         );
     }
 
-    // Lấy danh sách pending
+    // Lấy danh sách pending sắp xếp ổn định updatedAt DESC, id DESC và tránh N+1 query
     @Transactional(readOnly = true)
     public Page<ProviderProfileResponse> getPendingProviders(Pageable pageable) {
-        return providerProfileRepository
-                .findByApprovalStatus(ApprovalStatus.PENDING, pageable)
-                .map(providerProfileMapper::toResponse);
+        int page = pageable == null ? 0 : Math.max(0, pageable.getPageNumber());
+        int size = pageable == null ? 10 : Math.max(1, Math.min(pageable.getPageSize(), 100));
+        Sort sort = Sort.by(Sort.Order.desc("updatedAt"), Sort.Order.desc("id"));
+        return providerProfileRepository.findByApprovalStatusAsResponse(
+                ApprovalStatus.PENDING,
+                PageRequest.of(page, size, sort)
+        );
     }
 
     // Approve provider
@@ -388,6 +481,10 @@ public class ProviderService {
     ) {
         if (reason == null || reason.trim().isBlank()) {
             throw new BadRequestException("Rejection reason is required");
+        }
+        String trimmedReason = reason.trim();
+        if (trimmedReason.length() > 500) {
+            throw new BadRequestException("Rejection reason must not exceed 500 characters");
         }
 
         ProviderProfile provider = providerProfileRepository

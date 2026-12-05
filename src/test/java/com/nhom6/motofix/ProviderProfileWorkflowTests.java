@@ -29,12 +29,15 @@ import com.nhom6.motofix.dto.request.UpdateUserProfileRequest;
 import com.nhom6.motofix.dto.request.CreateBookingRequest;
 import com.nhom6.motofix.security.JwtService;
 import com.nhom6.motofix.service.ProviderService;
+import jakarta.persistence.EntityManager;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.MediaType;
+import org.springframework.mock.web.MockMultipartFile;
+import org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
@@ -91,6 +94,9 @@ class ProviderProfileWorkflowTests {
 
     @Autowired
     private AuthService authService;
+
+    @Autowired
+    private EntityManager entityManager;
 
     private final ObjectMapper objectMapper = new ObjectMapper().findAndRegisterModules();
 
@@ -1142,6 +1148,226 @@ class ProviderProfileWorkflowTests {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.businessName").value("Tiệm Sửa Xe Phát Đạt"))
                 .andExpect(jsonPath("$.address").doesNotExist());
+    }
+
+    @Test
+    @DisplayName("Security: POST /api/providers/documents kiểm tra auth, MIME và magic bytes")
+    void testUploadProviderDocument_ValidationAndAuth() throws Exception {
+        MockMultipartFile fakePng = new MockMultipartFile(
+                "file",
+                "fake.png",
+                "image/png",
+                "NOT_A_VALID_PNG_HEADER".getBytes()
+        );
+        mockMvc.perform(multipart("/api/providers/documents").file(fakePng))
+                .andExpect(status().isUnauthorized());
+
+        mockMvc.perform(multipart("/api/providers/documents")
+                        .file(fakePng)
+                        .header("Authorization", "Bearer " + providerToken))
+                .andExpect(status().isBadRequest());
+
+        MockMultipartFile invalidMime = new MockMultipartFile(
+                "file",
+                "doc.pdf",
+                "application/pdf",
+                "%PDF-1.4".getBytes()
+        );
+        mockMvc.perform(multipart("/api/providers/documents")
+                        .file(invalidMime)
+                        .header("Authorization", "Bearer " + providerToken))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    @DisplayName("Security: Chống IDOR đường dẫn giấy tờ & phân quyền signed-url (401/403/400/404)")
+    void testPrivateDocIdorAndSignedUrlAuthorization() throws Exception {
+        providerProfile.setApprovalStatus(ApprovalStatus.PENDING);
+        providerProfile.setActive(false);
+        providerProfile.setIdDocumentUrl("https://legacy.example/public.jpg");
+        providerProfile.setBusinessLicenseUrl(null);
+        providerProfileRepository.save(providerProfile);
+
+        // Chặn IDOR: dùng path thuộc userId khác -> 403
+        ProviderProfileRequest idorReq = new ProviderProfileRequest(
+                "Tiệm IDOR",
+                "provider-documents/" + UUID.randomUUID() + "/other.png",
+                null,
+                "123 Lê Lợi, Q1",
+                10.7769f,
+                106.7009f,
+                5.0f
+        );
+        mockMvc.perform(put("/api/providers/me")
+                        .header("Authorization", "Bearer " + providerToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(idorReq)))
+                .andExpect(status().isForbidden());
+
+        // Chặn lưu Signed URL có thời hạn vào DB -> 400
+        ProviderProfileRequest signedUrlReq = new ProviderProfileRequest(
+                "Tiệm Signed URL",
+                "https://xyz.supabase.co/storage/v1/object/sign/provider-documents/a.png?token=abc",
+                null,
+                "123 Lê Lợi, Q1",
+                10.7769f,
+                106.7009f,
+                5.0f
+        );
+        mockMvc.perform(put("/api/providers/me")
+                        .header("Authorization", "Bearer " + providerToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(signedUrlReq)))
+                .andExpect(status().isBadRequest());
+
+        // Owner signed-url endpoint: 401 unauth, 400 non-private path, 404 missing optional doc, 400 invalid docType
+        mockMvc.perform(get("/api/providers/me/documents/id-document/signed-url"))
+                .andExpect(status().isUnauthorized());
+
+        mockMvc.perform(get("/api/providers/me/documents/id-document/signed-url")
+                        .header("Authorization", "Bearer " + providerToken))
+                .andExpect(status().isBadRequest());
+
+        mockMvc.perform(get("/api/providers/me/documents/business-license/signed-url")
+                        .header("Authorization", "Bearer " + providerToken))
+                .andExpect(status().isNotFound());
+
+        mockMvc.perform(get("/api/providers/me/documents/unknown/signed-url")
+                        .header("Authorization", "Bearer " + providerToken))
+                .andExpect(status().isBadRequest());
+
+        // Admin signed-url endpoint: 401 unauth, 403 customer/provider, 400 non-private doc
+        String adminToken = createAdminToken();
+        mockMvc.perform(get("/api/admin/providers/" + providerProfile.getId() + "/documents/id-document/signed-url"))
+                .andExpect(status().isUnauthorized());
+
+        mockMvc.perform(get("/api/admin/providers/" + providerProfile.getId() + "/documents/id-document/signed-url")
+                        .header("Authorization", "Bearer " + customerToken))
+                .andExpect(status().isForbidden());
+
+        mockMvc.perform(get("/api/admin/providers/" + providerProfile.getId() + "/documents/id-document/signed-url")
+                        .header("Authorization", "Bearer " + providerToken))
+                .andExpect(status().isForbidden());
+
+        mockMvc.perform(get("/api/admin/providers/" + providerProfile.getId() + "/documents/id-document/signed-url")
+                        .header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    @DisplayName("Admin Reject: Cho phép đúng 500 ký tự, từ chối 501 ký tự và chuỗi rỗng")
+    void testRejectProvider_500CharsAllowed_Over500Rejected() throws Exception {
+        String adminToken = createAdminToken();
+        providerProfile.setApprovalStatus(ApprovalStatus.PENDING);
+        providerProfileRepository.save(providerProfile);
+
+        String reason501 = "a".repeat(501);
+        mockMvc.perform(patch("/api/admin/providers/" + providerProfile.getId() + "/reject")
+                        .header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(new RejectProviderRequest(reason501))))
+                .andExpect(status().isBadRequest());
+
+        mockMvc.perform(patch("/api/admin/providers/" + providerProfile.getId() + "/reject")
+                        .header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(new RejectProviderRequest("   "))))
+                .andExpect(status().isBadRequest());
+
+        String reason500 = "x".repeat(500);
+        mockMvc.perform(patch("/api/admin/providers/" + providerProfile.getId() + "/reject")
+                        .header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(new RejectProviderRequest(reason500))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.approvalStatus").value("REJECTED"))
+                .andExpect(jsonPath("$.rejectionReason").value(reason500));
+
+        entityManager.flush();
+        entityManager.clear();
+        ProviderProfile reloaded = providerProfileRepository.findById(providerProfile.getId()).orElseThrow();
+        assertEquals(500, reloaded.getRejectionReason().length());
+    }
+
+    @Test
+    @DisplayName("Admin Pending Sort & VIA_DTO: Sắp xếp updatedAt DESC, id DESC mới nhất lên đầu")
+    void testAdminPendingProviders_SortedNewestFirst_ViaDtoShape() throws Exception {
+        String adminToken = createAdminToken();
+        Role providerRole = roleRepository.findByName("PROVIDER").orElseThrow();
+
+        User olderUser = new User();
+        olderUser.setFullName("Older Pending");
+        olderUser.setEmail("older_pend_" + UUID.randomUUID() + "@motofix.vn");
+        olderUser.setPhone("096" + (System.currentTimeMillis() % 10000000));
+        olderUser.setPasswordHash(passwordEncoder.encode("Password123@"));
+        olderUser.setStatus("active");
+        olderUser.getRoles().add(providerRole);
+        olderUser = userRepository.save(olderUser);
+
+        ProviderProfile older = new ProviderProfile();
+        older.setUser(olderUser);
+        older.setBusinessName("Older Sort Pending");
+        older.setIdDocumentUrl("provider-documents/" + olderUser.getId() + "/a.png");
+        older.setAddress("Addr 1");
+        older.setBaseLat(10.77f);
+        older.setBaseLng(106.70f);
+        older.setServiceRadiusKm(5.0f);
+        older.setApprovalStatus(ApprovalStatus.PENDING);
+        older.setActive(false);
+        older = providerProfileRepository.save(older);
+
+        User newerUser = new User();
+        newerUser.setFullName("Newer Pending");
+        newerUser.setEmail("newer_pend_" + UUID.randomUUID() + "@motofix.vn");
+        newerUser.setPhone("097" + ((System.currentTimeMillis() + 1) % 10000000));
+        newerUser.setPasswordHash(passwordEncoder.encode("Password123@"));
+        newerUser.setStatus("active");
+        newerUser.getRoles().add(providerRole);
+        newerUser = userRepository.save(newerUser);
+
+        ProviderProfile newer = new ProviderProfile();
+        newer.setUser(newerUser);
+        newer.setBusinessName("Newer Sort Pending");
+        newer.setIdDocumentUrl("provider-documents/" + newerUser.getId() + "/b.png");
+        newer.setAddress("Addr 2");
+        newer.setBaseLat(10.78f);
+        newer.setBaseLng(106.71f);
+        newer.setServiceRadiusKm(5.0f);
+        newer.setApprovalStatus(ApprovalStatus.PENDING);
+        newer.setActive(false);
+        newer = providerProfileRepository.save(newer);
+
+        entityManager.flush();
+        LocalDateTime futureBase = LocalDateTime.now().plusYears(10);
+        entityManager.createQuery("UPDATE ProviderProfile p SET p.updatedAt = :ts WHERE p.id = :id")
+                .setParameter("ts", futureBase)
+                .setParameter("id", older.getId())
+                .executeUpdate();
+        entityManager.createQuery("UPDATE ProviderProfile p SET p.updatedAt = :ts WHERE p.id = :id")
+                .setParameter("ts", futureBase.plusMinutes(5))
+                .setParameter("id", newer.getId())
+                .executeUpdate();
+        entityManager.flush();
+        entityManager.clear();
+
+        mockMvc.perform(get("/api/admin/providers/pending")
+                        .param("page", "0")
+                        .param("size", "10")
+                        .header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.content[0].id").value(newer.getId().toString()))
+                .andExpect(jsonPath("$.content[1].id").value(older.getId().toString()))
+                .andExpect(jsonPath("$.page.number").value(0))
+                .andExpect(jsonPath("$.page.size").value(10))
+                .andExpect(jsonPath("$.page.totalElements").isNumber());
+    }
+
+    @Test
+    @DisplayName("WebSocket: Bean wsHeartbeatTaskScheduler được đăng ký đúng")
+    void testWebSocketHeartbeatSchedulerConfigured() {
+        assertTrue(webApplicationContext.containsBean("wsHeartbeatTaskScheduler"));
+        Object bean = webApplicationContext.getBean("wsHeartbeatTaskScheduler");
+        assertInstanceOf(ThreadPoolTaskScheduler.class, bean);
     }
 }
 
