@@ -23,7 +23,7 @@ public interface BookingOfferRepository extends JpaRepository<BookingOffer, UUID
 
     @Query("""
         SELECT o FROM BookingOffer o
-        JOIN FETCH o.booking b LEFT JOIN FETCH b.media
+        JOIN FETCH o.booking b LEFT JOIN FETCH b.media LEFT JOIN FETCH b.customer
         WHERE o.id = :id AND o.provider.id = :providerId
           AND o.status = com.nhom6.motofix.enums.OfferStatus.ACCEPTED
           AND b.status = com.nhom6.motofix.enums.BookingStatus.SEARCHING
@@ -33,7 +33,7 @@ public interface BookingOfferRepository extends JpaRepository<BookingOffer, UUID
 
     @Query("""
         SELECT o FROM BookingOffer o
-        JOIN FETCH o.booking b LEFT JOIN FETCH b.media
+        JOIN FETCH o.booking b LEFT JOIN FETCH b.media LEFT JOIN FETCH b.customer
         WHERE o.id = :id AND o.provider.id = :providerId
           AND o.status = com.nhom6.motofix.enums.OfferStatus.PENDING
           AND o.expiresAt > :now
@@ -170,6 +170,7 @@ public interface BookingOfferRepository extends JpaRepository<BookingOffer, UUID
         SELECT o FROM BookingOffer o
         JOIN FETCH o.booking b
         LEFT JOIN FETCH b.media
+        LEFT JOIN FETCH b.customer
         WHERE o.provider.id = :providerId
           AND b.status = :searchingStatus
           AND o.status = com.nhom6.motofix.enums.OfferStatus.PENDING
@@ -186,6 +187,7 @@ public interface BookingOfferRepository extends JpaRepository<BookingOffer, UUID
         SELECT o FROM BookingOffer o
         JOIN FETCH o.booking b
         LEFT JOIN FETCH b.media
+        LEFT JOIN FETCH b.customer
         WHERE o.provider.id = :providerId
           AND b.status = :searchingStatus
           AND o.status = com.nhom6.motofix.enums.OfferStatus.ACCEPTED

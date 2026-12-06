@@ -28,8 +28,34 @@ public record IncomingOfferResponse(
         BigDecimal estimatedMin,
         BigDecimal estimatedMax,
         Integer estimatedArrivalMinutes,
-        String note
+        String note,
+        String customerName,
+        String customerAvatarUrl
 ) {
+    public IncomingOfferResponse(
+            UUID offerId,
+            UUID bookingId,
+            OfferStatus status,
+            String problemDescription,
+            String address,
+            Double latitude,
+            Double longitude,
+            String vehicleBrand,
+            String vehicleModel,
+            String vehicleLicensePlate,
+            List<UploadMediaResponse> media,
+            Double distanceM,
+            Integer routeDurationSeconds,
+            Instant sentAt,
+            Instant expiresAt,
+            BigDecimal estimatedMin,
+            BigDecimal estimatedMax,
+            Integer estimatedArrivalMinutes,
+            String note
+    ) {
+        this(offerId, bookingId, status, problemDescription, address, latitude, longitude, vehicleBrand, vehicleModel, vehicleLicensePlate, media, distanceM, routeDurationSeconds, sentAt, expiresAt, estimatedMin, estimatedMax, estimatedArrivalMinutes, note, null, null);
+    }
+
     public IncomingOfferResponse(
             UUID offerId,
             UUID bookingId,
@@ -74,6 +100,20 @@ public record IncomingOfferResponse(
                         .map(m -> new UploadMediaResponse(m.getUrl(), m.getType()))
                         .toList() : null;
 
+        String customerName = null;
+        String customerAvatarUrl = null;
+        if (b != null) {
+            try {
+                com.nhom6.motofix.entity.User customer = b.getCustomer();
+                if (customer != null) {
+                    customerName = customer.getFullName();
+                    customerAvatarUrl = customer.getAvatarUrl();
+                }
+            } catch (Exception ignored) {
+                // Detached proxy without initialized customer in unit tests
+            }
+        }
+
         return new IncomingOfferResponse(
                 o.getId(),
                 b != null ? b.getId() : null,
@@ -93,7 +133,9 @@ public record IncomingOfferResponse(
                 o.getEstimatedMin(),
                 o.getEstimatedMax(),
                 o.getEstimatedArrivalMinutes(),
-                o.getNote()
+                o.getNote(),
+                customerName,
+                customerAvatarUrl
         );
     }
 }
