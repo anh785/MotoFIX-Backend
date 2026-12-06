@@ -37,8 +37,6 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.time.Duration;
 import java.time.Instant;
-import java.time.LocalDateTime;
-import java.time.ZoneOffset;
 import java.util.Base64;
 import java.util.HexFormat;
 import java.util.Optional;
@@ -238,7 +236,7 @@ class RefreshTokenServiceTests {
         auth.forgotPassword(new ForgotPasswordRequest(user.getEmail()));
         verify(mail, times(1)).sendPasswordResetEmail(anyString(), anyString());
 
-        user.setPasswordResetTokenExpiry(LocalDateTime.now(ZoneOffset.UTC).plusMinutes(13));
+        user.setPasswordResetTokenExpiry(Instant.now().plus(Duration.ofMinutes(13)));
         clearInvocations(mail);
         String second = requestRecoveryCode();
         assertNotEquals(first, second);
@@ -251,7 +249,7 @@ class RefreshTokenServiceTests {
         var request = new ForgotPasswordRequest(user.getEmail());
         for (int send = 0; send < 6; send++) {
             auth.forgotPassword(request);
-            user.setPasswordResetTokenExpiry(LocalDateTime.now(ZoneOffset.UTC).plusMinutes(13));
+            user.setPasswordResetTokenExpiry(Instant.now().plus(Duration.ofMinutes(13)));
         }
         verify(mail, times(5)).sendPasswordResetEmail(anyString(), anyString());
     }
@@ -259,7 +257,7 @@ class RefreshTokenServiceTests {
     @Test
     void passwordRecoveryRejectsExpiredCodesAndLocksAfterFiveWrongAttempts() {
         String code = requestRecoveryCode();
-        user.setPasswordResetTokenExpiry(LocalDateTime.now(ZoneOffset.UTC).minusSeconds(1));
+        user.setPasswordResetTokenExpiry(Instant.now().minusSeconds(1));
         assertEquals("Password reset token has expired",
                 assertThrows(BadRequestException.class, () -> resetWith(code)).getMessage());
 

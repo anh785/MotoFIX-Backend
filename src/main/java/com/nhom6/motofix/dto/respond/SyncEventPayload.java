@@ -4,7 +4,7 @@ import com.fasterxml.jackson.annotation.JsonInclude;
 import com.nhom6.motofix.enums.BookingStatus;
 import com.nhom6.motofix.enums.SyncEventType;
 
-import java.time.LocalDateTime;
+import java.time.Instant;
 import java.util.UUID;
 
 @JsonInclude(JsonInclude.Include.NON_NULL)
@@ -16,7 +16,7 @@ public record SyncEventPayload(
         BookingStatus status,
         Integer statusOrder,
         Integer quoteVersion,
-        LocalDateTime timestamp,
+        Instant timestamp,
         UUID actorId,
         String message,
         Object data,
@@ -70,7 +70,7 @@ public record SyncEventPayload(
                 status,
                 calculateStatusOrder(status),
                 quoteVersion,
-                LocalDateTime.now(),
+                Instant.now(),
                 actorId,
                 message,
                 data,

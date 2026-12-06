@@ -26,7 +26,6 @@ import java.math.BigDecimal;
 import java.sql.Timestamp;
 import java.time.Duration;
 import java.time.Instant;
-import java.time.LocalDateTime;
 import java.util.*;
 import java.util.concurrent.*;
 
@@ -135,14 +134,14 @@ class BookingSearchTask2Tests {
         b.setCustomer(customer); b.setLatitude(LAT); b.setLongitude(LNG);
         b.setAddress("Task 2"); b.setVehicleBrand("Honda"); b.setVehicleModel("Wave");
         b.setProblemDescription("Task 2"); b.setSearchRound(1);
-        b.setLastSearchAt(LocalDateTime.now().minusMinutes(waited ? 16 : 0));
+        b.setLastSearchAt(Instant.now().minus(Duration.ofMinutes(waited ? 16 : 0)));
         b = bookingRepository.save(b); bookingIds.add(b.getId());
         return b;
     }
 
     private BookingOffer offer(Booking b, ProviderProfile p, OfferStatus status, boolean live) {
         BookingOffer o = new BookingOffer(); o.setBooking(b); o.setProvider(p); o.setStatus(status);
-        o.setDistanceM(100d); o.setExpiresAt(LocalDateTime.now().plusMinutes(live ? 5 : -5));
+        o.setDistanceM(100d); o.setExpiresAt(Instant.now().plus(Duration.ofMinutes(live ? 5 : -5)));
         if (status == OfferStatus.ACCEPTED) {
             o.setEstimatedMin(BigDecimal.valueOf(100000)); o.setEstimatedMax(BigDecimal.valueOf(150000));
             o.setEstimatedArrivalMinutes(10);
@@ -156,10 +155,10 @@ class BookingSearchTask2Tests {
 
     private void waitAgain(UUID id) {
         Booking b = bookingRepository.findById(id).orElseThrow();
-        b.setLastSearchAt(LocalDateTime.now().minusMinutes(16)); bookingRepository.save(b);
+        b.setLastSearchAt(Instant.now().minus(Duration.ofMinutes(16))); bookingRepository.save(b);
     }
 
-    private void sameDatabaseTime(LocalDateTime expected, LocalDateTime actual) {
+    private void sameDatabaseTime(Instant expected, Instant actual) {
         assertTrue(Duration.between(expected, actual).abs().compareTo(Duration.ofMillis(1)) < 0,
                 "PostgreSQL timestamp precision must agree within 1 ms");
     }
@@ -179,7 +178,7 @@ class BookingSearchTask2Tests {
         bookingIds.add(initial.id());
         assertEquals(3d, initial.searchRadiusKm()); assertEquals(1, initial.totalProviders());
         assertNotNull(initial.lastSearchAt());
-        assertEquals(initial.lastSearchAt().plusMinutes(15), initial.nextSearchAvailableAt());
+        assertEquals(initial.lastSearchAt().plus(Duration.ofMinutes(15)), initial.nextSearchAvailableAt());
         assertFalse(initial.canSearchAgain());
         Booking b = bookingRepository.findById(initial.id()).orElseThrow();
         assertEquals(near.getId(), offerRepository.findByBookingId(b.getId()).get(0).getProvider().getId());
@@ -226,14 +225,14 @@ class BookingSearchTask2Tests {
         ProviderProfile p = provider(1); User c = user("CUSTOMER"); Booking b = booking(c, true);
         BookingOffer own = offer(b, p, OfferStatus.PENDING, true);
         for (int i = 0; i < 9; i++) offer(booking(user("CUSTOMER"), false), p, OfferStatus.PENDING, true);
-        LocalDateTime before = LocalDateTime.now();
+        Instant before = Instant.now();
         SearchRoundResponse response = expand(b, c);
         BookingOffer reloaded = offerRepository.findById(own.getId()).orElseThrow();
         assertEquals(1, response.candidatesCount()); assertEquals(1, response.totalProviders());
         assertEquals(1, offerRepository.findByBookingId(b.getId()).size());
         assertFalse(reloaded.getExpiresAt().isBefore(before.plus(ttl)));
-        assertTrue(reloaded.getExpiresAt().isBefore(LocalDateTime.now().plus(ttl).plusSeconds(1)));
-        assertEquals(10, offerRepository.findPendingIncomingOffersForProvider(p.getId(), LocalDateTime.now(), BookingStatus.SEARCHING).size());
+        assertTrue(reloaded.getExpiresAt().isBefore(Instant.now().plus(ttl).plusSeconds(1)));
+        assertEquals(10, offerRepository.findPendingIncomingOffersForProvider(p.getId(), Instant.now(), BookingStatus.SEARCHING).size());
         assertTrue(events(b.getId(), SyncEventType.OFFER_NEW).isEmpty());
         var refreshed = events(b.getId(), SyncEventType.OFFER_REFRESHED);
         assertEquals(1, refreshed.size()); assertEquals(own.getId(), refreshed.get(0).payload().offerId());
@@ -265,7 +264,7 @@ class BookingSearchTask2Tests {
         for (int i = 0; i < 10; i++) offer(booking(user("CUSTOMER"), false), p, OfferStatus.PENDING, true);
         assertEquals(0, expand(b, c).candidatesCount());
         assertEquals(1, offerRepository.findByBookingId(b.getId()).size());
-        assertEquals(10, offerRepository.findPendingIncomingOffersForProvider(p.getId(), LocalDateTime.now(), BookingStatus.SEARCHING).size());
+        assertEquals(10, offerRepository.findPendingIncomingOffersForProvider(p.getId(), Instant.now(), BookingStatus.SEARCHING).size());
     }
 
     @Test

@@ -30,8 +30,8 @@ import org.springframework.web.context.WebApplicationContext;
 
 import java.math.BigDecimal;
 import java.sql.Timestamp;
+import java.time.Duration;
 import java.time.Instant;
-import java.time.LocalDateTime;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -224,7 +224,7 @@ class OfferAndSearchWorkflowTests {
         offer.setProvider(providerProfile1);
         offer.setStatus(OfferStatus.PENDING);
         offer.setDistanceM(500.0);
-        offer.setExpiresAt(LocalDateTime.now().plusMinutes(10));
+        offer.setExpiresAt(Instant.now().plus(Duration.ofMinutes(10)));
         offer = bookingOfferRepository.save(offer);
 
         UUID offerId = offer.getId();
@@ -287,7 +287,7 @@ class OfferAndSearchWorkflowTests {
         offer.setStatus(OfferStatus.PENDING);
         offer.setDistanceM(500.0);
         // Hết hạn từ 5 phút trước
-        offer.setExpiresAt(LocalDateTime.now().minusMinutes(5));
+        offer.setExpiresAt(Instant.now().minus(Duration.ofMinutes(5)));
         offer = bookingOfferRepository.save(offer);
 
         AcceptOfferRequest req = new AcceptOfferRequest(
@@ -315,7 +315,7 @@ class OfferAndSearchWorkflowTests {
         offer.setEstimatedArrivalMinutes(15);
         offer.setDistanceM(500.0);
         // expires_at của PENDING ban đầu đã qua nhưng thợ đã ACCEPTED đúng hạn
-        offer.setExpiresAt(LocalDateTime.now().minusMinutes(2));
+        offer.setExpiresAt(Instant.now().minus(Duration.ofMinutes(2)));
         offer = bookingOfferRepository.save(offer);
 
         mockMvc.perform(post("/api/bookings/" + b.getId() + "/offers/" + offer.getId() + "/select")
@@ -339,7 +339,7 @@ class OfferAndSearchWorkflowTests {
         o1.setProvider(providerProfile1);
         o1.setStatus(OfferStatus.ACCEPTED);
         o1.setDistanceM(500.0);
-        o1.setExpiresAt(LocalDateTime.now().plusMinutes(10));
+        o1.setExpiresAt(Instant.now().plus(Duration.ofMinutes(10)));
         o1 = bookingOfferRepository.save(o1);
 
         // Khách 2 có Booking 2
@@ -349,7 +349,7 @@ class OfferAndSearchWorkflowTests {
         o2.setProvider(providerProfile1); // Cùng thợ 1
         o2.setStatus(OfferStatus.ACCEPTED);
         o2.setDistanceM(600.0);
-        o2.setExpiresAt(LocalDateTime.now().plusMinutes(10));
+        o2.setExpiresAt(Instant.now().plus(Duration.ofMinutes(10)));
         o2 = bookingOfferRepository.save(o2);
 
         // Khách 1 chọn Thợ 1 -> Thành công
@@ -382,7 +382,7 @@ class OfferAndSearchWorkflowTests {
         offer.setProvider(providerProfile1);
         offer.setStatus(OfferStatus.ACCEPTED);
         offer.setDistanceM(500.0);
-        offer.setExpiresAt(LocalDateTime.now().plusMinutes(10));
+        offer.setExpiresAt(Instant.now().plus(Duration.ofMinutes(10)));
         offer = bookingOfferRepository.save(offer);
 
         // Thợ tắt nhận việc (offline)
@@ -411,7 +411,7 @@ class OfferAndSearchWorkflowTests {
         pendingOffer.setProvider(providerProfile3);
         pendingOffer.setStatus(OfferStatus.PENDING);
         pendingOffer.setDistanceM(1000.0);
-        pendingOffer.setExpiresAt(LocalDateTime.now().plusMinutes(5));
+        pendingOffer.setExpiresAt(Instant.now().plus(Duration.ofMinutes(5)));
         bookingOfferRepository.save(pendingOffer);
 
         mockMvc.perform(post("/api/bookings/" + b.getId() + "/search-rounds")
@@ -422,7 +422,7 @@ class OfferAndSearchWorkflowTests {
         // Giả lập offer hết hạn (EXPIRED)
         pendingOffer.setStatus(OfferStatus.EXPIRED);
         bookingOfferRepository.save(pendingOffer);
-        b.setLastSearchAt(LocalDateTime.now().minusMinutes(16));
+        b.setLastSearchAt(Instant.now().minus(Duration.ofMinutes(16)));
         bookingRepository.save(b);
 
         // 2. Chống gửi lặp lượt: client gửi expectedRound không khớp -> 400 Bad Request
@@ -448,7 +448,7 @@ class OfferAndSearchWorkflowTests {
         bookingOfferRepository.expireAllOffersForBooking(b.getId(), OfferStatus.EXPIRED, List.of(OfferStatus.PENDING));
 
         bRound2 = bookingRepository.findById(b.getId()).orElseThrow();
-        bRound2.setLastSearchAt(LocalDateTime.now().minusMinutes(16));
+        bRound2.setLastSearchAt(Instant.now().minus(Duration.ofMinutes(16)));
         bookingRepository.save(bRound2);
 
         mockMvc.perform(post("/api/bookings/" + b.getId() + "/search-rounds")
@@ -484,7 +484,7 @@ class OfferAndSearchWorkflowTests {
         ProviderProfile provB = createProvider(provUserB, "Tiệm Expired", testLat + 0.01, testLng + 0.01, 10.0f);
 
         Booking b = createSearchingBooking(customer1, testLat, testLng);
-        b.setLastSearchAt(LocalDateTime.now().minusMinutes(16));
+        b.setLastSearchAt(Instant.now().minus(Duration.ofMinutes(16)));
         bookingRepository.save(b);
 
         // Thợ A từ chối (DECLINED)
@@ -493,7 +493,7 @@ class OfferAndSearchWorkflowTests {
         offer1.setProvider(provA);
         offer1.setStatus(OfferStatus.DECLINED);
         offer1.setDistanceM(50.0);
-        offer1.setExpiresAt(LocalDateTime.now().minusMinutes(5));
+        offer1.setExpiresAt(Instant.now().minus(Duration.ofMinutes(5)));
         bookingOfferRepository.save(offer1);
 
         // Thợ B hết hạn (EXPIRED)
@@ -502,7 +502,7 @@ class OfferAndSearchWorkflowTests {
         offer2.setProvider(provB);
         offer2.setStatus(OfferStatus.EXPIRED);
         offer2.setDistanceM(1500.0);
-        offer2.setExpiresAt(LocalDateTime.now().minusMinutes(5));
+        offer2.setExpiresAt(Instant.now().minus(Duration.ofMinutes(5)));
         offer2 = bookingOfferRepository.save(offer2);
 
         // Kích hoạt lượt 2 (6 km)
@@ -563,7 +563,7 @@ class OfferAndSearchWorkflowTests {
         o1.setProvider(providerProfile1);
         o1.setStatus(OfferStatus.PENDING);
         o1.setDistanceM(500.0);
-        o1.setExpiresAt(LocalDateTime.now().plusMinutes(10));
+        o1.setExpiresAt(Instant.now().plus(Duration.ofMinutes(10)));
         bookingOfferRepository.save(o1);
 
         Booking b2 = createSearchingBooking(customer2, 10.7780, 106.7020);
@@ -575,7 +575,7 @@ class OfferAndSearchWorkflowTests {
         o2.setEstimatedMax(BigDecimal.valueOf(200000));
         o2.setEstimatedArrivalMinutes(15);
         o2.setDistanceM(600.0);
-        o2.setExpiresAt(LocalDateTime.now().minusMinutes(2)); // ACCEPTED còn hiển thị dù expiresAt đã qua
+        o2.setExpiresAt(Instant.now().minus(Duration.ofMinutes(2))); // ACCEPTED còn hiển thị dù expiresAt đã qua
         bookingOfferRepository.save(o2);
 
         mockMvc.perform(get("/api/providers/incoming-offers")
@@ -600,7 +600,7 @@ class OfferAndSearchWorkflowTests {
         offer.setProvider(providerProfile1);
         offer.setStatus(OfferStatus.PENDING);
         offer.setDistanceM(500.0);
-        offer.setExpiresAt(LocalDateTime.now().plusMinutes(10));
+        offer.setExpiresAt(Instant.now().plus(Duration.ofMinutes(10)));
         offer = bookingOfferRepository.save(offer);
 
         UUID offerId = offer.getId();

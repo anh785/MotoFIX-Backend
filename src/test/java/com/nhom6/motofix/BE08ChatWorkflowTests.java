@@ -30,7 +30,8 @@ import org.springframework.messaging.support.MessageBuilder;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.time.LocalDateTime;
+import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.UUID;
 
@@ -171,7 +172,7 @@ public class BE08ChatWorkflowTests {
         booking1.setVehicleModel("Air Blade");
         booking1.setVehicleLicensePlate("59-A1 12345");
         booking1.setProblemDescription("Xe chet may giua duong");
-        booking1.setCreatedAt(LocalDateTime.now().minusHours(1));
+        booking1.setCreatedAt(Instant.now().minus(1, ChronoUnit.HOURS));
         booking1 = bookingRepository.save(booking1);
     }
 

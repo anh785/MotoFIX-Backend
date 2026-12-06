@@ -21,7 +21,8 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Clock;
-import java.time.LocalDateTime;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
 
@@ -83,12 +84,12 @@ public class ReviewService {
         }
 
         // Kiểm tra thời hạn đánh giá: tối đa 168 giờ (7 ngày) kể từ khi hoàn tất nhận tiền
-        LocalDateTime completedAt = booking.getCompletedAt();
+        Instant completedAt = booking.getCompletedAt();
         if (completedAt == null) {
             completedAt = booking.getUpdatedAt() != null ? booking.getUpdatedAt() : booking.getCreatedAt();
         }
-        LocalDateTime deadline = completedAt.plusHours(168);
-        LocalDateTime now = LocalDateTime.now(clock);
+        Instant deadline = completedAt.plus(Duration.ofHours(168));
+        Instant now = Instant.now(clock);
         // Từ đúng thời điểm hết hạn (now >= deadline) thì đóng quyền gửi
         if (!now.isBefore(deadline)) {
             throw new ConflictException("Thời hạn đánh giá cho đơn cứu hộ đã kết thúc (tối đa 168 giờ sau khi hoàn tất thanh toán)");

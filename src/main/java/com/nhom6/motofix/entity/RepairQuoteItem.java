@@ -1,5 +1,6 @@
 package com.nhom6.motofix.entity;
 
+import com.nhom6.motofix.config.UtcInstantAttributeConverter;
 import com.nhom6.motofix.enums.QuoteItemType;
 import jakarta.persistence.*;
 import lombok.AllArgsConstructor;
@@ -8,7 +9,7 @@ import lombok.NoArgsConstructor;
 import lombok.Setter;
 
 import java.math.BigDecimal;
-import java.time.LocalDateTime;
+import java.time.Instant;
 import java.util.UUID;
 
 @Entity
@@ -45,13 +46,14 @@ public class RepairQuoteItem {
     @Column(nullable = false, precision = 12, scale = 2)
     private BigDecimal amount = BigDecimal.ZERO;
 
+    @Convert(converter = UtcInstantAttributeConverter.class)
     @Column(name = "created_at", nullable = false)
-    private LocalDateTime createdAt;
+    private Instant createdAt;
 
     @PrePersist
     protected void onCreate() {
         if (createdAt == null) {
-            createdAt = LocalDateTime.now();
+            createdAt = Instant.now();
         }
         if (quantity == null) {
             quantity = 1;

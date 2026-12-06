@@ -1,6 +1,7 @@
 package com.nhom6.motofix;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.nhom6.motofix.config.AppConfig;
 import com.nhom6.motofix.entity.*;
 import com.nhom6.motofix.enums.ApprovalStatus;
 import com.nhom6.motofix.enums.BookingStatus;
@@ -20,8 +21,9 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.context.WebApplicationContext;
 
 import java.math.BigDecimal;
+import java.time.Duration;
+import java.time.Instant;
 import java.time.LocalDate;
-import java.time.LocalDateTime;
 import java.util.UUID;
 
 import static org.hamcrest.Matchers.*;
@@ -83,7 +85,7 @@ class BookingHistoryAndRevenueWorkflowTests {
                 .apply(springSecurity())
                 .build();
 
-        today = LocalDate.now();
+        today = LocalDate.now(AppConfig.BUSINESS_ZONE);
 
         Role customerRole = roleRepository.findByName("CUSTOMER").orElseGet(() -> {
             Role r = new Role();
@@ -165,7 +167,7 @@ class BookingHistoryAndRevenueWorkflowTests {
     }
 
     private Booking createBooking(User customer, ProviderProfile provider, BookingStatus status,
-                                  LocalDateTime createdAt, LocalDateTime updatedAt, BigDecimal amount, PaymentMethod method) {
+                                  Instant createdAt, Instant updatedAt, BigDecimal amount, PaymentMethod method) {
         Booking booking = new Booking();
         booking.setCustomer(customer);
         booking.setProvider(provider);
@@ -186,7 +188,7 @@ class BookingHistoryAndRevenueWorkflowTests {
             quote.setTotalAmount(amount);
             quote.setStatus(QuoteStatus.ACCEPTED);
             quote.setCreatedAt(createdAt);
-            quote.setRespondedAt(createdAt.plusMinutes(10));
+            quote.setRespondedAt(createdAt.plus(Duration.ofMinutes(10)));
             quoteRepository.save(quote);
             saved.getQuotes().add(quote);
         }
@@ -201,23 +203,23 @@ class BookingHistoryAndRevenueWorkflowTests {
     @Test
     @DisplayName("GET /api/providers/bookings: Trả về các đơn kết thúc (COMPLETED và CANCELLED) của Provider")
     void testGetProviderBookings_ReturnsCompletedAndCancelledOnly() throws Exception {
-        LocalDateTime now = LocalDateTime.now();
+        Instant now = Instant.now();
 
         // Đơn 1: COMPLETED của Provider 1 (kèm quote 250,000 đ)
         Booking b1 = createBooking(customer1, providerProfile1, BookingStatus.COMPLETED,
-                now.minusHours(3), now.minusHours(2), new BigDecimal("250000.00"), PaymentMethod.CASH);
+                now.minus(Duration.ofHours(3)), now.minus(Duration.ofHours(2)), new BigDecimal("250000.00"), PaymentMethod.CASH);
 
         // Đơn 2: CANCELLED của Provider 1
         Booking b2 = createBooking(customer1, providerProfile1, BookingStatus.CANCELLED,
-                now.minusHours(5), now.minusHours(4), null, null);
+                now.minus(Duration.ofHours(5)), now.minus(Duration.ofHours(4)), null, null);
 
         // Đơn 3: IN_PROGRESS của Provider 1 (đang xử lý -> KHÔNG được trả về trong lịch sử đơn kết thúc)
         Booking b3 = createBooking(customer1, providerProfile1, BookingStatus.IN_PROGRESS,
-                now.minusMinutes(30), now.minusMinutes(10), new BigDecimal("100000.00"), null);
+                now.minus(Duration.ofMinutes(30)), now.minus(Duration.ofMinutes(10)), new BigDecimal("100000.00"), null);
 
         // Đơn 4: COMPLETED của Provider 2 (thuộc thợ khác -> KHÔNG được trả về cho Provider 1)
         Booking b4 = createBooking(customer1, providerProfile2, BookingStatus.COMPLETED,
-                now.minusHours(1), now.minusMinutes(30), new BigDecimal("500000.00"), PaymentMethod.BANK_TRANSFER);
+                now.minus(Duration.ofHours(1)), now.minus(Duration.ofMinutes(30)), new BigDecimal("500000.00"), PaymentMethod.BANK_TRANSFER);
 
         mockMvc.perform(get("/api/providers/bookings")
                         .header("Authorization", "Bearer " + provider1Token))
@@ -233,11 +235,11 @@ class BookingHistoryAndRevenueWorkflowTests {
     @Test
     @DisplayName("GET /api/providers/bookings: Lọc theo status=COMPLETED")
     void testGetProviderBookings_FilterByCompleted() throws Exception {
-        LocalDateTime now = LocalDateTime.now();
+        Instant now = Instant.now();
         Booking b1 = createBooking(customer1, providerProfile1, BookingStatus.COMPLETED,
-                now.minusHours(2), now.minusHours(1), new BigDecimal("300000.00"), PaymentMethod.CASH);
+                now.minus(Duration.ofHours(2)), now.minus(Duration.ofHours(1)), new BigDecimal("300000.00"), PaymentMethod.CASH);
         Booking b2 = createBooking(customer1, providerProfile1, BookingStatus.CANCELLED,
-                now.minusHours(3), now.minusHours(2), null, null);
+                now.minus(Duration.ofHours(3)), now.minus(Duration.ofHours(2)), null, null);
 
         mockMvc.perform(get("/api/providers/bookings")
                         .param("status", "COMPLETED")
@@ -251,11 +253,11 @@ class BookingHistoryAndRevenueWorkflowTests {
     @Test
     @DisplayName("GET /api/providers/bookings: Lọc theo status=CANCELLED")
     void testGetProviderBookings_FilterByCancelled() throws Exception {
-        LocalDateTime now = LocalDateTime.now();
+        Instant now = Instant.now();
         Booking b1 = createBooking(customer1, providerProfile1, BookingStatus.COMPLETED,
-                now.minusHours(2), now.minusHours(1), new BigDecimal("300000.00"), PaymentMethod.CASH);
+                now.minus(Duration.ofHours(2)), now.minus(Duration.ofHours(1)), new BigDecimal("300000.00"), PaymentMethod.CASH);
         Booking b2 = createBooking(customer1, providerProfile1, BookingStatus.CANCELLED,
-                now.minusHours(3), now.minusHours(2), null, null);
+                now.minus(Duration.ofHours(3)), now.minus(Duration.ofHours(2)), null, null);
 
         mockMvc.perform(get("/api/providers/bookings")
                         .param("status", "CANCELLED")
@@ -290,17 +292,17 @@ class BookingHistoryAndRevenueWorkflowTests {
     @Test
     @DisplayName("GET /api/providers/me/revenue: Tính đúng tổng doanh thu theo ngày chỉ định")
     void testGetMyRevenue_SpecifiedDate_CalculatesCorrectly() throws Exception {
-        LocalDateTime todayMorning = today.atTime(8, 30);
-        LocalDateTime todayAfternoon = today.atTime(15, 45);
-        LocalDateTime yesterday = today.minusDays(1).atTime(14, 0);
+        Instant todayMorning = today.atTime(8, 30).atZone(AppConfig.BUSINESS_ZONE).toInstant();
+        Instant todayAfternoon = today.atTime(15, 45).atZone(AppConfig.BUSINESS_ZONE).toInstant();
+        Instant yesterday = today.minusDays(1).atTime(14, 0).atZone(AppConfig.BUSINESS_ZONE).toInstant();
 
         // Đơn 1: Hoàn thành hôm nay với quote 400,000 đ
         Booking b1 = createBooking(customer1, providerProfile1, BookingStatus.COMPLETED,
-                todayMorning.minusHours(1), todayMorning, new BigDecimal("400000.00"), PaymentMethod.CASH);
+                todayMorning.minus(Duration.ofHours(1)), todayMorning, new BigDecimal("400000.00"), PaymentMethod.CASH);
 
         // Đơn 2: Hoàn thành hôm nay với quote 350,000 đ
         Booking b2 = createBooking(customer2, providerProfile1, BookingStatus.COMPLETED,
-                todayAfternoon.minusHours(2), todayAfternoon, new BigDecimal("350000.00"), PaymentMethod.BANK_TRANSFER);
+                todayAfternoon.minus(Duration.ofHours(2)), todayAfternoon, new BigDecimal("350000.00"), PaymentMethod.BANK_TRANSFER);
 
         // Đơn 3: CANCELLED hôm nay -> KHÔNG được tính vào doanh thu
         Booking b3 = createBooking(customer1, providerProfile1, BookingStatus.CANCELLED,
@@ -308,7 +310,7 @@ class BookingHistoryAndRevenueWorkflowTests {
 
         // Đơn 4: Hoàn thành HÔM QUA (500,000 đ) -> KHÔNG tính vào doanh thu hôm nay
         Booking b4 = createBooking(customer1, providerProfile1, BookingStatus.COMPLETED,
-                yesterday.minusHours(1), yesterday, new BigDecimal("500000.00"), PaymentMethod.CASH);
+                yesterday.minus(Duration.ofHours(1)), yesterday, new BigDecimal("500000.00"), PaymentMethod.CASH);
 
         // Đơn 5: Hoàn thành hôm nay của Provider 2 (600,000 đ) -> KHÔNG tính cho Provider 1
         Booking b5 = createBooking(customer1, providerProfile2, BookingStatus.COMPLETED,
@@ -328,10 +330,10 @@ class BookingHistoryAndRevenueWorkflowTests {
     @Test
     @DisplayName("GET /api/providers/me/revenue: Không truyền tham số date -> mặc định là hôm nay")
     void testGetMyRevenue_DefaultDateToday() throws Exception {
-        LocalDateTime todayNoon = today.atTime(12, 0);
+        Instant todayNoon = today.atTime(12, 0).atZone(AppConfig.BUSINESS_ZONE).toInstant();
 
         createBooking(customer1, providerProfile1, BookingStatus.COMPLETED,
-                todayNoon.minusHours(1), todayNoon, new BigDecimal("180000.00"), PaymentMethod.CASH);
+                todayNoon.minus(Duration.ofHours(1)), todayNoon, new BigDecimal("180000.00"), PaymentMethod.CASH);
 
         mockMvc.perform(get("/api/providers/me/revenue")
                         .header("Authorization", "Bearer " + provider1Token))
@@ -371,23 +373,23 @@ class BookingHistoryAndRevenueWorkflowTests {
     @Test
     @DisplayName("GET /api/bookings: Khách hàng chỉ xem các đơn kết thúc của chính mình")
     void testGetCustomerBookings_ReturnsOwnCompletedAndCancelledOnly() throws Exception {
-        LocalDateTime now = LocalDateTime.now();
+        Instant now = Instant.now();
 
         // Đơn 1: Customer 1 - COMPLETED
         Booking b1 = createBooking(customer1, providerProfile1, BookingStatus.COMPLETED,
-                now.minusHours(4), now.minusHours(3), new BigDecimal("320000.00"), PaymentMethod.CASH);
+                now.minus(Duration.ofHours(4)), now.minus(Duration.ofHours(3)), new BigDecimal("320000.00"), PaymentMethod.CASH);
 
         // Đơn 2: Customer 1 - CANCELLED
         Booking b2 = createBooking(customer1, providerProfile1, BookingStatus.CANCELLED,
-                now.minusHours(6), now.minusHours(5), null, null);
+                now.minus(Duration.ofHours(6)), now.minus(Duration.ofHours(5)), null, null);
 
         // Đơn 3: Customer 1 - SEARCHING (đang tìm thợ -> KHÔNG được hiện trong lịch sử kết thúc)
         Booking b3 = createBooking(customer1, null, BookingStatus.SEARCHING,
-                now.minusMinutes(20), now.minusMinutes(20), null, null);
+                now.minus(Duration.ofMinutes(20)), now.minus(Duration.ofMinutes(20)), null, null);
 
         // Đơn 4: Customer 2 - COMPLETED (của khách khác -> KHÔNG được trả về cho Customer 1)
         Booking b4 = createBooking(customer2, providerProfile1, BookingStatus.COMPLETED,
-                now.minusHours(2), now.minusHours(1), new BigDecimal("500000.00"), PaymentMethod.CASH);
+                now.minus(Duration.ofHours(2)), now.minus(Duration.ofHours(1)), new BigDecimal("500000.00"), PaymentMethod.CASH);
 
         mockMvc.perform(get("/api/bookings")
                         .header("Authorization", "Bearer " + customer1Token))
@@ -402,11 +404,11 @@ class BookingHistoryAndRevenueWorkflowTests {
     @Test
     @DisplayName("GET /api/bookings: Customer lọc theo status=COMPLETED")
     void testGetCustomerBookings_FilterCompleted() throws Exception {
-        LocalDateTime now = LocalDateTime.now();
+        Instant now = Instant.now();
         Booking b1 = createBooking(customer1, providerProfile1, BookingStatus.COMPLETED,
-                now.minusHours(3), now.minusHours(2), new BigDecimal("200000.00"), PaymentMethod.CASH);
+                now.minus(Duration.ofHours(3)), now.minus(Duration.ofHours(2)), new BigDecimal("200000.00"), PaymentMethod.CASH);
         Booking b2 = createBooking(customer1, providerProfile1, BookingStatus.CANCELLED,
-                now.minusHours(5), now.minusHours(4), null, null);
+                now.minus(Duration.ofHours(5)), now.minus(Duration.ofHours(4)), null, null);
 
         mockMvc.perform(get("/api/bookings")
                         .param("status", "COMPLETED")

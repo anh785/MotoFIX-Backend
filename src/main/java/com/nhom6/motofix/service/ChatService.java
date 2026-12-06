@@ -20,7 +20,7 @@ import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.time.LocalDateTime;
+import java.time.Instant;
 import java.util.UUID;
 
 @Slf4j
@@ -77,7 +77,7 @@ public class ChatService {
         chatMessage.setBooking(booking);
         chatMessage.setSender(user);
         chatMessage.setMessage(trimmedMessage);
-        chatMessage.setCreatedAt(LocalDateTime.now());
+        chatMessage.setCreatedAt(Instant.now());
 
         ChatMessage saved = chatMessageRepository.save(chatMessage);
         log.info("ChatMessage saved for booking {}: sender={}, role={}", bookingId, user.getId(), user.getCurrentRole());

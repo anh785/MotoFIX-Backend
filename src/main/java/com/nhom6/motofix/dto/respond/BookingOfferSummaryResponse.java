@@ -6,7 +6,7 @@ import com.nhom6.motofix.entity.User;
 import com.nhom6.motofix.enums.OfferStatus;
 
 import java.math.BigDecimal;
-import java.time.LocalDateTime;
+import java.time.Instant;
 import java.util.UUID;
 
 public record BookingOfferSummaryResponse(
@@ -20,8 +20,8 @@ public record BookingOfferSummaryResponse(
         String note,
         Double distanceM,
         Integer routeDurationSeconds,
-        LocalDateTime createdAt,
-        LocalDateTime expiresAt,
+        Instant createdAt,
+        Instant expiresAt,
         UUID providerId,
         String businessName,
         String fullName,
@@ -42,8 +42,8 @@ public record BookingOfferSummaryResponse(
             Integer estimatedArrivalMinutes,
             String note,
             Double distanceM,
-            LocalDateTime createdAt,
-            LocalDateTime expiresAt,
+            Instant createdAt,
+            Instant expiresAt,
             UUID providerId,
             String businessName,
             String fullName,

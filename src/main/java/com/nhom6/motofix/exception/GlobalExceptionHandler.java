@@ -7,7 +7,7 @@ import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 
-import java.time.LocalDateTime;
+import java.time.Instant;
 import java.util.stream.Collectors;
 
 @Slf4j
@@ -21,7 +21,7 @@ public class GlobalExceptionHandler {
         ErrorResponse response = new ErrorResponse(
                 HttpStatus.BAD_REQUEST.value(),
                 exception.getMessage(),
-                LocalDateTime.now()
+                Instant.now()
         );
 
         return ResponseEntity
@@ -36,7 +36,7 @@ public class GlobalExceptionHandler {
         ErrorResponse response = new ErrorResponse(
                 HttpStatus.BAD_REQUEST.value(),
                 exception.getMessage(),
-                LocalDateTime.now()
+                Instant.now()
         );
 
         return ResponseEntity
@@ -51,7 +51,7 @@ public class GlobalExceptionHandler {
         ErrorResponse response = new ErrorResponse(
                 HttpStatus.BAD_REQUEST.value(),
                 "Kích thước tệp tải lên vượt quá giới hạn cho phép",
-                LocalDateTime.now()
+                Instant.now()
         );
 
         return ResponseEntity
@@ -66,7 +66,7 @@ public class GlobalExceptionHandler {
         ErrorResponse response = new ErrorResponse(
                 HttpStatus.UNAUTHORIZED.value(),
                 exception.getMessage(),
-                LocalDateTime.now()
+                Instant.now()
         );
 
         return ResponseEntity
@@ -81,7 +81,7 @@ public class GlobalExceptionHandler {
         ErrorResponse response = new ErrorResponse(
                 HttpStatus.NOT_FOUND.value(),
                 exception.getMessage(),
-                LocalDateTime.now()
+                Instant.now()
         );
 
         return ResponseEntity
@@ -96,7 +96,7 @@ public class GlobalExceptionHandler {
         ErrorResponse response = new ErrorResponse(
                 HttpStatus.CONFLICT.value(),
                 exception.getMessage(),
-                LocalDateTime.now(),
+                Instant.now(),
                 exception.getBookingId(),
                 exception.getBookingStatus()
         );
@@ -113,7 +113,7 @@ public class GlobalExceptionHandler {
         ErrorResponse response = new ErrorResponse(
                 HttpStatus.SERVICE_UNAVAILABLE.value(),
                 exception.getMessage(),
-                LocalDateTime.now()
+                Instant.now()
         );
 
         return ResponseEntity
@@ -128,7 +128,7 @@ public class GlobalExceptionHandler {
         ErrorResponse response = new ErrorResponse(
                 HttpStatus.TOO_MANY_REQUESTS.value(),
                 exception.getMessage(),
-                LocalDateTime.now()
+                Instant.now()
         );
 
         return ResponseEntity
@@ -146,7 +146,7 @@ public class GlobalExceptionHandler {
                 exception.getMessage() != null && !exception.getMessage().isBlank()
                         ? exception.getMessage()
                         : "Access Denied: You do not have permission to access this resource",
-                LocalDateTime.now()
+                Instant.now()
         );
 
         return ResponseEntity
@@ -157,7 +157,7 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(org.springframework.http.converter.HttpMessageNotReadableException.class)
     public ResponseEntity<ErrorResponse> handleUnreadableRequest() {
         return ResponseEntity.badRequest().body(new ErrorResponse(
-                HttpStatus.BAD_REQUEST.value(), "Invalid request body", LocalDateTime.now()));
+                HttpStatus.BAD_REQUEST.value(), "Invalid request body", Instant.now()));
     }
 
     @ExceptionHandler(MethodArgumentNotValidException.class)
@@ -173,7 +173,7 @@ public class GlobalExceptionHandler {
         ErrorResponse response = new ErrorResponse(
                 HttpStatus.BAD_REQUEST.value(),
                 errorMessage,
-                LocalDateTime.now()
+                Instant.now()
         );
 
         return ResponseEntity
@@ -189,7 +189,7 @@ public class GlobalExceptionHandler {
         ErrorResponse response = new ErrorResponse(
                 HttpStatus.INTERNAL_SERVER_ERROR.value(),
                 "Internal server error: " + exception.getMessage(),
-                LocalDateTime.now()
+                Instant.now()
         );
 
         return ResponseEntity

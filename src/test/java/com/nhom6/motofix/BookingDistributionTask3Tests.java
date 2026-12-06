@@ -27,8 +27,10 @@ import org.springframework.web.context.WebApplicationContext;
 
 import java.math.BigDecimal;
 import java.sql.Timestamp;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDateTime;
+import java.time.ZoneOffset;
 import java.util.*;
 import java.util.concurrent.*;
 
@@ -111,7 +113,7 @@ class BookingDistributionTask3Tests {
     }
 
     private UUID insertUser(String currentRole, List<Object[]> users, List<Object[]> roles) {
-        UUID id = UUID.randomUUID(); LocalDateTime now = LocalDateTime.now();
+        UUID id = UUID.randomUUID(); LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
         users.add(new Object[]{id, "Task 3", "t3_" + id + "@motofix.vn",
                 "03" + String.format("%015d", id.getLeastSignificantBits() & 0x3FFFFFFFFFFFFL),
                 "test-only", "active", currentRole, 0, now, now});
@@ -133,7 +135,7 @@ class BookingDistributionTask3Tests {
 
     private List<UUID> providers(int size, double northKm) {
         List<Object[]> users = new ArrayList<>(), roles = new ArrayList<>(), profiles = new ArrayList<>(), locations = new ArrayList<>();
-        List<UUID> result = new ArrayList<>(); LocalDateTime now = LocalDateTime.now();
+        List<UUID> result = new ArrayList<>(); LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
         Timestamp tsNow = Timestamp.from(Instant.now());
         for (int i = 0; i < size; i++) {
             UUID userId = insertUser("PROVIDER", users, roles), id = UUID.randomUUID();
@@ -154,7 +156,7 @@ class BookingDistributionTask3Tests {
     private Booking booking(User customer) {
         Booking b = new Booking(); b.setCustomer(customer); b.setLatitude(LAT); b.setLongitude(LNG);
         b.setProblemDescription("Task 3"); b.setAddress("Task 3"); b.setVehicleBrand("Honda"); b.setVehicleModel("Wave");
-        b.setLastSearchAt(LocalDateTime.now().minusMinutes(16));
+        b.setLastSearchAt(Instant.now().minus(Duration.ofMinutes(16)));
         b = bookingRepository.save(b); bookingIds.add(b.getId()); return b;
     }
 
@@ -168,11 +170,11 @@ class BookingDistributionTask3Tests {
     }
 
     private void waitAgain(UUID id) {
-        jdbc.update("UPDATE bookings SET last_search_at = ? WHERE id = ?", LocalDateTime.now().minusMinutes(16), id);
+        jdbc.update("UPDATE bookings SET last_search_at = ? WHERE id = ?", LocalDateTime.now(ZoneOffset.UTC).minusMinutes(16), id);
     }
 
     private void pendingOffers(UUID bookingId, List<UUID> ids) {
-        LocalDateTime now = LocalDateTime.now();
+        LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
         jdbc.batchUpdate("INSERT INTO booking_offers(id,booking_id,provider_id,status,distance_m,created_at,expires_at) VALUES (?,?,?,'PENDING',100,?,?)",
                 ids.stream().map(id -> new Object[]{UUID.randomUUID(), bookingId, id, now, now.plusHours(2)}).toList());
     }
@@ -213,7 +215,7 @@ class BookingDistributionTask3Tests {
         UUID declined = near.get(0), expired = near.get(1), overdue = near.get(2), full = near.get(3);
         jdbc.update("UPDATE booking_offers SET status='DECLINED' WHERE id=?", oldIds.get(declined));
         jdbc.update("UPDATE booking_offers SET status='EXPIRED' WHERE id=?", oldIds.get(expired));
-        jdbc.update("UPDATE booking_offers SET expires_at=? WHERE id=?", LocalDateTime.now().minusMinutes(1), oldIds.get(overdue));
+        jdbc.update("UPDATE booking_offers SET expires_at=? WHERE id=?", LocalDateTime.now(ZoneOffset.UTC).minusMinutes(1), oldIds.get(overdue));
         for (int i = 0; i < 9; i++) pendingOffers(booking(customer()).getId(), List.of(full));
         waitAgain(first.id()); bridge.clearCapturedEvents(); clearInvocations(providerRepository); statistics.clear();
         String body = mvc.perform(post("/api/bookings/" + first.id() + "/search-rounds")
@@ -272,7 +274,7 @@ class BookingDistributionTask3Tests {
                 () -> bookings.triggerSearchRound(created.get(1).id(), null, b));
         assertEquals(25, expanded.stream().mapToInt(SearchRoundResponse::candidatesCount).sum());
         assertEquals(25, expanded.stream().mapToInt(SearchRoundResponse::totalProviders).sum());
-        List<Object[]> counts = offerRepository.countActivePendingOffersByProviderIds(ids, LocalDateTime.now());
+        List<Object[]> counts = offerRepository.countActivePendingOffersByProviderIds(ids, Instant.now());
         assertEquals(25, counts.size()); assertTrue(counts.stream().allMatch(row -> ((Long) row[1]) == 10L));
         assertTrue(jdbc.queryForList("SELECT booking_id,provider_id FROM booking_offers WHERE status='PENDING' AND booking_id IN (?,?) GROUP BY booking_id,provider_id HAVING COUNT(*)>1", created.get(0).id(), created.get(1).id()).isEmpty());
     }

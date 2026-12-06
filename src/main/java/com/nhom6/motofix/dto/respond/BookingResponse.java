@@ -5,7 +5,7 @@ import com.nhom6.motofix.enums.BookingStatus;
 import com.nhom6.motofix.enums.PaymentMethod;
 
 import java.math.BigDecimal;
-import java.time.LocalDateTime;
+import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
 
@@ -21,10 +21,10 @@ public record BookingResponse(
         String vehicleModel,
         String vehicleLicensePlate,
         List<UploadMediaResponse> media,
-        LocalDateTime createdAt,
-        LocalDateTime updatedAt,
-        LocalDateTime completedAt,
-        LocalDateTime reviewDeadline,
+        Instant createdAt,
+        Instant updatedAt,
+        Instant completedAt,
+        Instant reviewDeadline,
         Boolean isReviewed,
         UUID customerId,
         UUID providerId,
@@ -33,14 +33,14 @@ public record BookingResponse(
         Integer searchRound,
         Integer totalProviders,
         Double searchRadiusKm,
-        LocalDateTime lastSearchAt,
-        LocalDateTime nextSearchAvailableAt,
+        Instant lastSearchAt,
+        Instant nextSearchAvailableAt,
         Boolean canSearchAgain
 ) {
     public BookingResponse(UUID id, BookingStatus status, String problemDescription, String address,
                            Double latitude, Double longitude, String vehicleBrand, String vehicleModel,
-                           String vehicleLicensePlate, List<UploadMediaResponse> media, LocalDateTime createdAt,
-                           LocalDateTime updatedAt, LocalDateTime completedAt, LocalDateTime reviewDeadline,
+                           String vehicleLicensePlate, List<UploadMediaResponse> media, Instant createdAt,
+                           Instant updatedAt, Instant completedAt, Instant reviewDeadline,
                            Boolean isReviewed, UUID customerId, UUID providerId, PaymentMethod paymentMethod,
                            BigDecimal totalAmount, Integer searchRound, Integer totalProviders) {
         this(id, status, problemDescription, address, latitude, longitude, vehicleBrand, vehicleModel,
@@ -60,10 +60,10 @@ public record BookingResponse(
             String vehicleModel,
             String vehicleLicensePlate,
             List<UploadMediaResponse> media,
-            LocalDateTime createdAt,
-            LocalDateTime updatedAt,
-            LocalDateTime completedAt,
-            LocalDateTime reviewDeadline,
+            Instant createdAt,
+            Instant updatedAt,
+            Instant completedAt,
+            Instant reviewDeadline,
             Boolean isReviewed,
             UUID customerId,
             UUID providerId,
@@ -85,8 +85,8 @@ public record BookingResponse(
             String vehicleModel,
             String vehicleLicensePlate,
             List<UploadMediaResponse> media,
-            LocalDateTime createdAt,
-            LocalDateTime updatedAt,
+            Instant createdAt,
+            Instant updatedAt,
             UUID customerId,
             UUID providerId,
             PaymentMethod paymentMethod,
@@ -103,7 +103,7 @@ public record BookingResponse(
             List<UploadMediaResponse> media,
             Double latitude,
             Double longitude,
-            LocalDateTime createdAt,
+            Instant createdAt,
             UUID customerId,
             UUID providerId,
             PaymentMethod paymentMethod,
@@ -123,8 +123,8 @@ public record BookingResponse(
             String vehicleModel,
             String vehicleLicensePlate,
             List<UploadMediaResponse> media,
-            LocalDateTime createdAt,
-            LocalDateTime updatedAt,
+            Instant createdAt,
+            Instant updatedAt,
             UUID customerId,
             UUID providerId,
             PaymentMethod paymentMethod,

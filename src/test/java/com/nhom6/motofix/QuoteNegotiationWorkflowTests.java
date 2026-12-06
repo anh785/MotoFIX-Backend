@@ -20,7 +20,8 @@ import org.springframework.security.access.AccessDeniedException;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
-import java.time.LocalDateTime;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
 
@@ -101,7 +102,7 @@ class QuoteNegotiationWorkflowTests {
         booking.setLatitude(10.762622);
         booking.setLongitude(106.660172);
         booking.setProblemDescription("Xe bi hu dong co");
-        booking.setCreatedAt(LocalDateTime.now());
+        booking.setCreatedAt(Instant.now());
         booking = bookingRepository.save(booking);
     }
 
@@ -111,7 +112,7 @@ class QuoteNegotiationWorkflowTests {
         quote.setVersion(version);
         quote.setStatus(status);
         quote.setDiagnosisNote("Test quote v" + version);
-        quote.setCreatedAt(LocalDateTime.now());
+        quote.setCreatedAt(Instant.now());
 
         RepairQuoteItem item = new RepairQuoteItem();
         item.setName("Thay bugi");
@@ -119,7 +120,7 @@ class QuoteNegotiationWorkflowTests {
         item.setQuantity(2);
         item.setUnitPrice(BigDecimal.valueOf(50000));
         item.setAmount(BigDecimal.valueOf(100000));
-        item.setCreatedAt(LocalDateTime.now());
+        item.setCreatedAt(Instant.now());
         quote.addItem(item);
 
         quote.setTotalAmount(BigDecimal.valueOf(100000));
@@ -223,8 +224,8 @@ class QuoteNegotiationWorkflowTests {
         offer.setProvider(providerProfile);
         offer.setStatus(OfferStatus.ACCEPTED);
         offer.setEstimatedArrivalMinutes(15);
-        offer.setExpiresAt(LocalDateTime.now().plusHours(1));
-        offer.setCreatedAt(LocalDateTime.now());
+        offer.setExpiresAt(Instant.now().plus(Duration.ofHours(1)));
+        offer.setCreatedAt(Instant.now());
         offer = bookingOfferRepository.save(offer);
 
         BookingResponse res = bookingService.cancelBooking(booking.getId(), new CancelBookingRequest("Khach doi y"), customer);
@@ -251,7 +252,7 @@ class QuoteNegotiationWorkflowTests {
         media.setBooking(booking);
         media.setUrl("https://img.url/photo.jpg");
         media.setType(MediaType.IMAGE);
-        media.setCreatedAt(LocalDateTime.now());
+        media.setCreatedAt(Instant.now());
         booking.getMedia().add(media);
         booking = bookingRepository.save(booking);
 

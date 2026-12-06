@@ -1,6 +1,6 @@
 package com.nhom6.motofix.dto.respond;
 
-import java.time.LocalDateTime;
+import java.time.Instant;
 import java.util.UUID;
 
 public record ChatMessageResponse(
@@ -10,5 +10,5 @@ public record ChatMessageResponse(
         String senderName,
         String senderRole,
         String message,
-        LocalDateTime createdAt
+        Instant createdAt
 ) {}

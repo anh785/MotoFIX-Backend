@@ -2,7 +2,7 @@ package com.nhom6.motofix.dto.respond;
 
 import com.nhom6.motofix.entity.CustomerVehicle;
 
-import java.time.LocalDateTime;
+import java.time.Instant;
 import java.util.UUID;
 
 public record VehicleResponse(
@@ -10,8 +10,8 @@ public record VehicleResponse(
         String brand,
         String model,
         String licensePlate,
-        LocalDateTime createdAt,
-        LocalDateTime updatedAt
+        Instant createdAt,
+        Instant updatedAt
 ) {
     public static VehicleResponse from(CustomerVehicle vehicle) {
         return new VehicleResponse(

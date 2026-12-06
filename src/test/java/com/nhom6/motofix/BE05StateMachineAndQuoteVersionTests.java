@@ -25,7 +25,8 @@ import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
-import java.time.LocalDateTime;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.*;
@@ -58,14 +59,7 @@ class BE05StateMachineAndQuoteVersionTests {
     @Autowired
     private QuoteService quoteService;
 
-    private final ObjectMapper objectMapper = new ObjectMapper()
-            .registerModule(new com.fasterxml.jackson.databind.module.SimpleModule()
-                    .addSerializer(LocalDateTime.class, new com.fasterxml.jackson.databind.JsonSerializer<LocalDateTime>() {
-                        @Override
-                        public void serialize(LocalDateTime value, com.fasterxml.jackson.core.JsonGenerator gen, com.fasterxml.jackson.databind.SerializerProvider serializers) throws java.io.IOException {
-                            gen.writeString(value != null ? value.toString() : null);
-                        }
-                    }));
+    private final ObjectMapper objectMapper = new ObjectMapper().findAndRegisterModules();
 
     @Autowired
     private org.springframework.jdbc.core.JdbcTemplate jdbcTemplate;
@@ -149,9 +143,9 @@ class BE05StateMachineAndQuoteVersionTests {
         quote.setDiagnosisNote("Diagnosis v" + version);
         quote.setStatus(status);
         quote.setTotalAmount(amount);
-        quote.setCreatedAt(LocalDateTime.now());
+        quote.setCreatedAt(Instant.now());
         if (status == QuoteStatus.ACCEPTED) {
-            quote.setRespondedAt(LocalDateTime.now());
+            quote.setRespondedAt(Instant.now());
         }
 
         RepairQuoteItem item = new RepairQuoteItem();
@@ -160,7 +154,7 @@ class BE05StateMachineAndQuoteVersionTests {
         item.setQuantity(1);
         item.setUnitPrice(amount);
         item.setAmount(amount);
-        item.setCreatedAt(LocalDateTime.now());
+        item.setCreatedAt(Instant.now());
         quote.addItem(item);
 
         return quoteRepository.save(quote);
@@ -273,7 +267,7 @@ class BE05StateMachineAndQuoteVersionTests {
         offerPending.setProvider(providerProfile);
         offerPending.setStatus(OfferStatus.PENDING);
         offerPending.setDistanceM(1000.0);
-        offerPending.setExpiresAt(LocalDateTime.now().plusMinutes(5));
+        offerPending.setExpiresAt(Instant.now().plus(Duration.ofMinutes(5)));
         bookingOfferRepository.save(offerPending);
 
         BookingOffer offerAccepted = new BookingOffer();
@@ -281,7 +275,7 @@ class BE05StateMachineAndQuoteVersionTests {
         offerAccepted.setProvider(providerProfile);
         offerAccepted.setStatus(OfferStatus.ACCEPTED);
         offerAccepted.setDistanceM(1000.0);
-        offerAccepted.setExpiresAt(LocalDateTime.now().plusMinutes(5));
+        offerAccepted.setExpiresAt(Instant.now().plus(Duration.ofMinutes(5)));
         bookingOfferRepository.save(offerAccepted);
 
         // Khách hủy khi có quote PENDING -> THÀNH CÔNG

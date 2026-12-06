@@ -44,7 +44,8 @@ import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.context.WebApplicationContext;
 
-import java.time.LocalDateTime;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
 
@@ -361,7 +362,7 @@ class ProviderProfileWorkflowTests {
         booking.setLatitude(10.7769);
         booking.setLongitude(106.7009);
         booking.setStatus(BookingStatus.IN_PROGRESS);
-        booking.setCreatedAt(LocalDateTime.now());
+        booking.setCreatedAt(Instant.now());
         bookingRepository.save(booking);
 
         ProviderProfileRequest request = new ProviderProfileRequest(
@@ -393,7 +394,7 @@ class ProviderProfileWorkflowTests {
         booking.setLatitude(10.7769);
         booking.setLongitude(106.7009);
         booking.setStatus(BookingStatus.INSPECTING);
-        booking.setCreatedAt(LocalDateTime.now());
+        booking.setCreatedAt(Instant.now());
         bookingRepository.save(booking);
 
         ProviderProfileRequest request = new ProviderProfileRequest(
@@ -425,7 +426,7 @@ class ProviderProfileWorkflowTests {
         completedBooking.setLatitude(10.7769);
         completedBooking.setLongitude(106.7009);
         completedBooking.setStatus(BookingStatus.COMPLETED);
-        completedBooking.setCreatedAt(LocalDateTime.now().minusDays(1));
+        completedBooking.setCreatedAt(Instant.now().minus(Duration.ofDays(1)));
         bookingRepository.save(completedBooking);
 
         Booking cancelledBooking = new Booking();
@@ -435,7 +436,7 @@ class ProviderProfileWorkflowTests {
         cancelledBooking.setLatitude(10.7769);
         cancelledBooking.setLongitude(106.7009);
         cancelledBooking.setStatus(BookingStatus.CANCELLED);
-        cancelledBooking.setCreatedAt(LocalDateTime.now().minusHours(2));
+        cancelledBooking.setCreatedAt(Instant.now().minus(Duration.ofHours(2)));
         bookingRepository.save(cancelledBooking);
 
         ProviderProfileRequest request = new ProviderProfileRequest(
@@ -698,7 +699,7 @@ class ProviderProfileWorkflowTests {
         activeBooking.setLatitude(10.7769);
         activeBooking.setLongitude(106.7009);
         activeBooking.setStatus(BookingStatus.PROVIDER_EN_ROUTE);
-        activeBooking.setCreatedAt(LocalDateTime.now());
+        activeBooking.setCreatedAt(Instant.now());
         activeBooking = bookingRepository.save(activeBooking);
 
         mockMvc.perform(put("/api/providers/me")
@@ -994,7 +995,7 @@ class ProviderProfileWorkflowTests {
         offer.setBooking(searchingBooking);
         offer.setProvider(providerProfile);
         offer.setStatus(OfferStatus.ACCEPTED);
-        offer.setExpiresAt(LocalDateTime.now().plusMinutes(10));
+        offer.setExpiresAt(Instant.now().plus(Duration.ofMinutes(10)));
         offer = bookingOfferRepository.save(offer);
 
         // 3. Thợ tắt online
@@ -1338,13 +1339,13 @@ class ProviderProfileWorkflowTests {
         newer = providerProfileRepository.save(newer);
 
         entityManager.flush();
-        LocalDateTime futureBase = LocalDateTime.now().plusYears(10);
+        Instant futureBase = Instant.now().plus(Duration.ofDays(3650));
         entityManager.createQuery("UPDATE ProviderProfile p SET p.updatedAt = :ts WHERE p.id = :id")
                 .setParameter("ts", futureBase)
                 .setParameter("id", older.getId())
                 .executeUpdate();
         entityManager.createQuery("UPDATE ProviderProfile p SET p.updatedAt = :ts WHERE p.id = :id")
-                .setParameter("ts", futureBase.plusMinutes(5))
+                .setParameter("ts", futureBase.plus(Duration.ofMinutes(5)))
                 .setParameter("id", newer.getId())
                 .executeUpdate();
         entityManager.flush();

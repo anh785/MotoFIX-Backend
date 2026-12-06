@@ -8,8 +8,8 @@ public record SearchRoundResponse(
         String message,
         Integer searchRound,
         Double searchRadiusKm,
-        java.time.LocalDateTime lastSearchAt,
-        java.time.LocalDateTime nextSearchAvailableAt,
+        java.time.Instant lastSearchAt,
+        java.time.Instant nextSearchAvailableAt,
         Boolean canSearchAgain
 ) {
     public SearchRoundResponse(Integer round, Double radiusKm, Integer candidatesCount,

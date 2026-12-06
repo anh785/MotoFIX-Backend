@@ -8,7 +8,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Clock;
-import java.time.LocalDateTime;
+import java.time.Instant;
 import java.util.UUID;
 
 @Service
@@ -29,7 +29,7 @@ public class OfferExpirationService {
     public boolean expireIfDue(UUID offerId, UUID providerId) {
         var bookingId = offerRepository.findBookingIdForOffer(offerId).orElse(null);
         if (bookingId == null || bookingRepository.findByIdWithLock(bookingId).isEmpty()) return false;
-        if (offerRepository.expirePendingIfDue(offerId, LocalDateTime.now(clock)) == 0) return false;
+        if (offerRepository.expirePendingIfDue(offerId, Instant.now(clock)) == 0) return false;
         webSocketSyncService.notifyOfferExpired(providerId, offerId, bookingId);
         webSocketSyncService.notifyPendingOfferExpiredForBooking(bookingId, offerId, providerId);
         return true;

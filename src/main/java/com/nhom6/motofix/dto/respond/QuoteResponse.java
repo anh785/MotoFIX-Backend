@@ -4,7 +4,7 @@ import com.nhom6.motofix.entity.RepairQuote;
 import com.nhom6.motofix.enums.QuoteStatus;
 
 import java.math.BigDecimal;
-import java.time.LocalDateTime;
+import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
 
@@ -17,8 +17,8 @@ public record QuoteResponse(
         String diagnosisNote,
         BigDecimal totalAmount,
         QuoteStatus status,
-        LocalDateTime createdAt,
-        LocalDateTime respondedAt,
+        Instant createdAt,
+        Instant respondedAt,
         List<QuoteItemResponse> items
 ) {
     public static QuoteResponse from(RepairQuote quote) {

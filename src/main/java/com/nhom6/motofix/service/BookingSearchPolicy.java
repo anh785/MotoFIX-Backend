@@ -10,7 +10,7 @@ import org.springframework.stereotype.Component;
 
 import java.time.Clock;
 import java.time.Duration;
-import java.time.LocalDateTime;
+import java.time.Instant;
 
 @Component
 @RequiredArgsConstructor
@@ -43,15 +43,15 @@ public class BookingSearchPolicy {
         };
     }
 
-    public LocalDateTime nextSearchAvailableAt(Booking booking) {
+    public Instant nextSearchAvailableAt(Booking booking) {
         return round(booking) >= 3 || booking.getLastSearchAt() == null
                 ? null : booking.getLastSearchAt().plus(searchWait);
     }
 
     public boolean canSearchAgain(Booking booking) {
-        LocalDateTime next = nextSearchAvailableAt(booking);
+        Instant next = nextSearchAvailableAt(booking);
         return booking.getStatus() == BookingStatus.SEARCHING
-                && next != null && !LocalDateTime.now(clock).isBefore(next)
+                && next != null && !Instant.now(clock).isBefore(next)
                 && !hasSelectableAccepted(booking);
     }
 

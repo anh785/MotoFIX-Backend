@@ -4,7 +4,7 @@ import com.fasterxml.jackson.annotation.JsonInclude;
 import com.nhom6.motofix.enums.OfferStatus;
 
 import java.math.BigDecimal;
-import java.time.LocalDateTime;
+import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
 
@@ -23,8 +23,8 @@ public record IncomingOfferResponse(
         List<UploadMediaResponse> media,
         Double distanceM,
         Integer routeDurationSeconds,
-        LocalDateTime sentAt,
-        LocalDateTime expiresAt,
+        Instant sentAt,
+        Instant expiresAt,
         BigDecimal estimatedMin,
         BigDecimal estimatedMax,
         Integer estimatedArrivalMinutes,
@@ -43,8 +43,8 @@ public record IncomingOfferResponse(
             String vehicleLicensePlate,
             List<UploadMediaResponse> media,
             Double distanceM,
-            LocalDateTime sentAt,
-            LocalDateTime expiresAt,
+            Instant sentAt,
+            Instant expiresAt,
             BigDecimal estimatedMin,
             BigDecimal estimatedMax,
             Integer estimatedArrivalMinutes,
@@ -60,8 +60,8 @@ public record IncomingOfferResponse(
             Double latitude,
             Double longitude,
             Double distanceM,
-            LocalDateTime sentAt,
-            LocalDateTime expiresAt
+            Instant sentAt,
+            Instant expiresAt
     ) {
         this(offerId, bookingId, OfferStatus.PENDING, problemDescription, null, latitude, longitude, null, null, null, null, distanceM, null, sentAt, expiresAt, null, null, null, null);
     }

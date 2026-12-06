@@ -1,6 +1,7 @@
 package com.nhom6.motofix.service;
 
 import com.nhom6.motofix.dto.request.ProviderActiveRequest;
+import com.nhom6.motofix.config.AppConfig;
 import com.nhom6.motofix.dto.request.ProviderProfileRequest;
 import com.nhom6.motofix.dto.request.UpdateProviderLocationRequest;
 import com.nhom6.motofix.dto.respond.BookingProviderLocationResponse;
@@ -50,9 +51,8 @@ import java.io.IOException;
 import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.Duration;
+import java.time.Instant;
 import java.time.LocalDate;
-import java.time.LocalDateTime;
-import java.time.LocalTime;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Objects;
@@ -512,7 +512,7 @@ public class ProviderService {
         UUID providerId = providerProfileRepository.findIdByUserId(user.getId())
                 .orElseThrow(() -> new ResourceNotFoundException("Provider profile not found"));
 
-        LocalDateTime now = LocalDateTime.now(clock);
+        Instant now = Instant.now(clock);
 
         // Chỉ trả về offer PENDING còn hiệu lực trên booking đang SEARCHING
         return bookingOfferRepository.findPendingIncomingOffersForProvider(providerId, now, BookingStatus.SEARCHING)
@@ -538,7 +538,7 @@ public class ProviderService {
         UUID providerId = providerProfileRepository.findIdByUserId(user.getId())
                 .orElseThrow(() -> new ResourceNotFoundException("Provider profile not found"));
 
-        BookingOffer offer = bookingOfferRepository.findPendingDetailsForProvider(offerId, providerId, LocalDateTime.now(clock))
+        BookingOffer offer = bookingOfferRepository.findPendingDetailsForProvider(offerId, providerId, Instant.now(clock))
                 .orElseThrow(() -> new ResourceNotFoundException("Offer not exists: " + offerId));
 
         return toResponse(offer);
@@ -595,15 +595,15 @@ public class ProviderService {
         ProviderProfile provider = providerProfileRepository.findByUserId(user.getId())
                 .orElseThrow(() -> new ResourceNotFoundException("Hồ sơ thợ không tồn tại"));
 
-        LocalDate targetDate = (date != null) ? date : LocalDate.now(clock);
-        LocalDateTime startOfDay = targetDate.atStartOfDay();
-        LocalDateTime endOfDay = targetDate.atTime(LocalTime.MAX);
+        LocalDate targetDate = (date != null) ? date : LocalDate.now(clock.withZone(AppConfig.BUSINESS_ZONE));
+        Instant startInclusive = targetDate.atStartOfDay(AppConfig.BUSINESS_ZONE).toInstant();
+        Instant endExclusive = targetDate.plusDays(1).atStartOfDay(AppConfig.BUSINESS_ZONE).toInstant();
 
         List<Booking> completedBookings = bookingRepository.findCompletedBookingsWithQuotesByProviderAndDateRange(
                 provider.getId(),
                 BookingStatus.COMPLETED,
-                startOfDay,
-                endOfDay
+                startInclusive,
+                endExclusive
         );
 
         BigDecimal totalRevenue = completedBookings.stream()

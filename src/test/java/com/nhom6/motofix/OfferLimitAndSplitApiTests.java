@@ -43,8 +43,8 @@ import org.springframework.web.context.WebApplicationContext;
 
 import java.math.BigDecimal;
 import java.sql.Timestamp;
+import java.time.Duration;
 import java.time.Instant;
-import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -228,7 +228,7 @@ class OfferLimitAndSplitApiTests {
         return saved;
     }
 
-    private BookingOffer createOffer(Booking booking, ProviderProfile provider, OfferStatus status, LocalDateTime expiresAt) {
+    private BookingOffer createOffer(Booking booking, ProviderProfile provider, OfferStatus status, Instant expiresAt) {
         BookingOffer o = new BookingOffer();
         o.setBooking(booking);
         o.setProvider(provider);
@@ -261,19 +261,19 @@ class OfferLimitAndSplitApiTests {
         // Tạo 9 offer PENDING còn hạn + 3 offer ACCEPTED + 2 offer DECLINED + 2 offer PENDING đã quá hạn
         for (int i = 0; i < 9; i++) {
             User c = createTestUser("Khách P" + i, customerRole, "CUSTOMER");
-            createOffer(createSearchingBooking(c), provider, OfferStatus.PENDING, LocalDateTime.now().plusMinutes(10));
+            createOffer(createSearchingBooking(c), provider, OfferStatus.PENDING, Instant.now().plus(Duration.ofMinutes(10)));
         }
         for (int i = 0; i < 3; i++) {
             User c = createTestUser("Khách A" + i, customerRole, "CUSTOMER");
-            createOffer(createSearchingBooking(c), provider, OfferStatus.ACCEPTED, LocalDateTime.now().plusMinutes(10));
+            createOffer(createSearchingBooking(c), provider, OfferStatus.ACCEPTED, Instant.now().plus(Duration.ofMinutes(10)));
         }
         for (int i = 0; i < 2; i++) {
             User c = createTestUser("Khách D" + i, customerRole, "CUSTOMER");
-            createOffer(createSearchingBooking(c), provider, OfferStatus.DECLINED, LocalDateTime.now().plusMinutes(10));
+            createOffer(createSearchingBooking(c), provider, OfferStatus.DECLINED, Instant.now().plus(Duration.ofMinutes(10)));
         }
         for (int i = 0; i < 2; i++) {
             User c = createTestUser("Khách E" + i, customerRole, "CUSTOMER");
-            createOffer(createSearchingBooking(c), provider, OfferStatus.PENDING, LocalDateTime.now().minusMinutes(5));
+            createOffer(createSearchingBooking(c), provider, OfferStatus.PENDING, Instant.now().minus(Duration.ofMinutes(5)));
         }
 
         // Tạo booking mới -> thợ đang có 9 PENDING hợp lệ -> phải nhận được offer thứ 10
@@ -295,7 +295,7 @@ class OfferLimitAndSplitApiTests {
 
         for (int i = 0; i < 9; i++) {
             User c = createTestUser("Khách Pre" + i, customerRole, "CUSTOMER");
-            createOffer(createSearchingBooking(c), provider, OfferStatus.PENDING, LocalDateTime.now().plusMinutes(10));
+            createOffer(createSearchingBooking(c), provider, OfferStatus.PENDING, Instant.now().plus(Duration.ofMinutes(10)));
         }
 
         User cA = createTestUser("Khách Concurrent A", customerRole, "CUSTOMER");
@@ -318,7 +318,7 @@ class OfferLimitAndSplitApiTests {
         assertEquals(1, totalDispatched, "Chỉ đúng 1 trong 3 booking đồng thời được phép phát offer thứ 10 cho thợ");
 
         List<BookingOffer> activePending = bookingOfferRepository.findPendingIncomingOffersForProvider(
-                provider.getId(), LocalDateTime.now(), BookingStatus.SEARCHING
+                provider.getId(), Instant.now(), BookingStatus.SEARCHING
         );
         assertEquals(10, activePending.size(), "Tổng số offer PENDING còn hiệu lực của thợ phải đúng bằng 10");
     }
@@ -332,7 +332,7 @@ class OfferLimitAndSplitApiTests {
         List<BookingOffer> initialOffers = new ArrayList<>();
         for (int i = 0; i < 10; i++) {
             User c = createTestUser("Khách Slot" + i, customerRole, "CUSTOMER");
-            initialOffers.add(createOffer(createSearchingBooking(c), provider, OfferStatus.PENDING, LocalDateTime.now().plusMinutes(10)));
+            initialOffers.add(createOffer(createSearchingBooking(c), provider, OfferStatus.PENDING, Instant.now().plus(Duration.ofMinutes(10))));
         }
 
         // 3a. Accept 1 offer -> còn 9 PENDING -> nhận được 1 offer mới
@@ -348,7 +348,7 @@ class OfferLimitAndSplitApiTests {
 
         // 3c. Expire 1 offer qua OfferExpirationJob -> còn 9 PENDING -> nhận được 1 offer mới + phát WS OFFER_EXPIRED
         BookingOffer toExpire = initialOffers.get(2);
-        toExpire.setExpiresAt(LocalDateTime.now().minusSeconds(10));
+        toExpire.setExpiresAt(Instant.now().minusSeconds(10));
         bookingOfferRepository.save(toExpire);
         webSocketEventBridge.clearCapturedEvents();
 
@@ -559,7 +559,7 @@ class OfferLimitAndSplitApiTests {
 
         // Kiểm tra hủy booking: p1 chấp nhận booking B rồi Khách B hủy -> p1 nhận OFFER_EXPIRED và biến mất khỏi accepted-offers
         BookingOffer p1NewOfferOnB = createOffer(bookingRepository.findById(bookingB.id()).orElseThrow(),
-                p1, OfferStatus.ACCEPTED, LocalDateTime.now().plusMinutes(10));
+                p1, OfferStatus.ACCEPTED, Instant.now().plus(Duration.ofMinutes(10)));
         mockMvc.perform(get("/api/providers/accepted-offers")
                         .header("Authorization", "Bearer " + p1Token))
                 .andExpect(status().isOk())

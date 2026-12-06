@@ -208,7 +208,7 @@ public class BE08RealStompChatIntegrationTests {
         booking.setVehicleModel("Air Blade");
         booking.setVehicleLicensePlate("59-A1 12345");
         booking.setProblemDescription("Xe hỏng bugi");
-        booking.setCreatedAt(java.time.LocalDateTime.now());
+        booking.setCreatedAt(java.time.Instant.now());
         return bookingRepository.save(booking);
     }
 
@@ -323,7 +323,7 @@ public class BE08RealStompChatIntegrationTests {
         searchingBooking.setLongitude(106.700806);
         searchingBooking.setAddress("123 Lê Lợi");
         searchingBooking.setProblemDescription("Tìm thợ");
-        searchingBooking.setCreatedAt(java.time.LocalDateTime.now());
+        searchingBooking.setCreatedAt(java.time.Instant.now());
         searchingBooking = bookingRepository.save(searchingBooking);
 
         String chatTopic = "/topic/bookings/" + searchingBooking.getId() + "/chat";

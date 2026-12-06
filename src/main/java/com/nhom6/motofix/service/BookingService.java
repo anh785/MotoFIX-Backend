@@ -47,7 +47,9 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.Duration;
+import java.time.Instant;
 import java.time.LocalDateTime;
+import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
@@ -115,8 +117,8 @@ public class BookingService {
         checkNoActiveBookingsForCreate(userId);
 
         // 3. Quét sơ bộ bằng PostGIS dựa trên GPS hiện tại (chỉ đọc, không giữ lock)
-        LocalDateTime preScanNow = LocalDateTime.now(clock);
         java.time.Instant preScanInstant = java.time.Instant.now(clock);
+        LocalDateTime preScanUtc = LocalDateTime.ofInstant(preScanInstant, ZoneOffset.UTC);
         double round1RadiusM = searchPolicy.radiusKm(1) * 1000.0;
         List<NearbyProviderView> candidates = providerProfileRepository.findNearbyEligibleProviders(
                 request.latitude(),
@@ -124,7 +126,7 @@ public class BookingService {
                 round1RadiusM,
                 UUID.randomUUID(),
                 userId,
-                preScanNow,
+                preScanUtc,
                 preScanInstant.minus(locationMaxAge),
                 locationMaxAccuracyM
         );
@@ -158,7 +160,7 @@ public class BookingService {
                 });
             }
 
-            LocalDateTime now = LocalDateTime.now(clock);
+            Instant now = Instant.now(clock);
             booking.setSearchRound(1);
             booking.setLastSearchAt(now);
             var saved = bookingRepository.save(booking);
@@ -395,15 +397,15 @@ public class BookingService {
         double radiusM = radiusKm * 1000.0;
 
         // 2. PostGIS lọc sơ bộ bằng GPS hiện tại (không giữ lock)
-        LocalDateTime preScanNow = LocalDateTime.now(clock);
         java.time.Instant preScanInstant = java.time.Instant.now(clock);
+        LocalDateTime preScanUtc = LocalDateTime.ofInstant(preScanInstant, ZoneOffset.UTC);
         List<NearbyProviderView> candidates = providerProfileRepository.findNearbyEligibleProviders(
                 preCheck.getLatitude(),
                 preCheck.getLongitude(),
                 radiusM,
                 bookingId,
                 user.getId(),
-                preScanNow,
+                preScanUtc,
                 preScanInstant.minus(locationMaxAge),
                 locationMaxAccuracyM
         );
@@ -420,7 +422,7 @@ public class BookingService {
 
             validateSearchRoundPreconditions(booking, new SearchRoundRequest(expectedCurrentRound), user);
 
-            LocalDateTime now = LocalDateTime.now(clock);
+            Instant now = Instant.now(clock);
             booking.setSearchRound(nextRound);
             booking.setLastSearchAt(now);
             bookingRepository.save(booking);
@@ -459,8 +461,8 @@ public class BookingService {
         if (currentRound >= 3) {
             throw new BadRequestException("Đã đạt giới hạn quét tối đa 10 km, không thể mở rộng thêm");
         }
-        LocalDateTime now = LocalDateTime.now(clock);
-        LocalDateTime nextSearchAt = searchPolicy.nextSearchAvailableAt(booking);
+        Instant now = Instant.now(clock);
+        Instant nextSearchAt = searchPolicy.nextSearchAvailableAt(booking);
         if (nextSearchAt == null || now.isBefore(nextSearchAt)) {
             throw new ConflictException("Chưa đủ thời gian chờ mở rộng bán kính");
         }
@@ -620,7 +622,7 @@ public class BookingService {
             throw new ConflictException("Payment method is required");
         }
 
-        LocalDateTime now = LocalDateTime.now(clock);
+        Instant now = Instant.now(clock);
         booking.setPaymentMethod(request.method());
         booking.setStatus(BookingStatus.COMPLETED);
         booking.setCompletedAt(now);
@@ -935,9 +937,8 @@ public class BookingService {
         // Khóa bi quan hàng loạt provider_profile theo thứ tự UUID tăng dần (native FOR UPDATE tránh N+1 load User)
         providerProfileRepository.lockProviderProfilesByIds(sortedProviderIds);
 
-        LocalDateTime now = LocalDateTime.now(clock);
-        java.time.Instant nowInstant = java.time.Instant.now(clock);
-        LocalDateTime expiresAt = now.plus(offerTtl);
+        Instant nowInstant = Instant.now(clock);
+        Instant expiresAt = nowInstant.plus(offerTtl);
         Set<UUID> eligibleIds = new java.util.HashSet<>(providerProfileRepository.findStillEligibleProviderIds(
                 sortedProviderIds, booking.getCustomer().getId()));
         java.util.Map<UUID, ProviderLocation> freshLocations = providerLocationRepository.findFreshLocations(
@@ -948,7 +949,7 @@ public class BookingService {
                 .collect(java.util.stream.Collectors.groupingBy(o -> o.getProvider().getId()));
 
         java.util.Map<UUID, Long> pendingCountMap = new java.util.HashMap<>();
-        for (Object[] row : bookingOfferRepository.countActivePendingOffersByProviderIds(sortedProviderIds, now)) {
+        for (Object[] row : bookingOfferRepository.countActivePendingOffersByProviderIds(sortedProviderIds, nowInstant)) {
             pendingCountMap.put((UUID) row[0], (Long) row[1]);
         }
 
@@ -983,7 +984,7 @@ public class BookingService {
             BookingOffer livePending = null;
             for (BookingOffer old : previous) {
                 if (old.getStatus() != OfferStatus.PENDING) continue;
-                if (old.getExpiresAt().isAfter(now)) {
+                if (old.getExpiresAt().isAfter(nowInstant)) {
                     livePending = old;
                 } else {
                     old.setStatus(OfferStatus.EXPIRED);
@@ -1007,6 +1008,7 @@ public class BookingService {
             offer.setStatus(OfferStatus.PENDING);
             offer.setDistanceM(metrics.distanceM());
             offer.setRouteDurationSeconds(metrics.durationSeconds());
+            offer.setCreatedAt(nowInstant);
             offer.setExpiresAt(expiresAt);
             offersToSave.add(offer);
         }

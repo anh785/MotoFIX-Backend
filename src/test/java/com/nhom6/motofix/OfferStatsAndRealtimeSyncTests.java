@@ -55,8 +55,8 @@ import org.springframework.web.context.WebApplicationContext;
 
 import java.math.BigDecimal;
 import java.sql.Timestamp;
+import java.time.Duration;
 import java.time.Instant;
-import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -265,11 +265,11 @@ class OfferStatsAndRealtimeSyncTests {
         assertEquals(1, round1Offers.size());
         BookingOffer o1 = round1Offers.get(0);
         o1.setStatus(OfferStatus.EXPIRED);
-        o1.setExpiresAt(LocalDateTime.now().minusMinutes(1));
+        o1.setExpiresAt(Instant.now().minus(Duration.ofMinutes(1)));
         bookingOfferRepository.save(o1);
 
         Booking waiting = bookingRepository.findById(created.id()).orElseThrow();
-        waiting.setLastSearchAt(LocalDateTime.now().minusMinutes(16));
+        waiting.setLastSearchAt(Instant.now().minus(Duration.ofMinutes(16)));
         bookingRepository.save(waiting);
 
         webSocketEventBridge.clearCapturedEvents();
@@ -344,7 +344,7 @@ class OfferStatsAndRealtimeSyncTests {
         o1.setProvider(p1);
         o1.setStatus(OfferStatus.PENDING);
         o1.setDistanceM(500.0);
-        o1.setExpiresAt(LocalDateTime.now().plusMinutes(10));
+        o1.setExpiresAt(Instant.now().plus(Duration.ofMinutes(10)));
         o1 = bookingOfferRepository.save(o1);
 
         BookingOffer o2 = new BookingOffer();
@@ -352,7 +352,7 @@ class OfferStatsAndRealtimeSyncTests {
         o2.setProvider(p2);
         o2.setStatus(OfferStatus.PENDING);
         o2.setDistanceM(800.0);
-        o2.setExpiresAt(LocalDateTime.now().plusMinutes(10));
+        o2.setExpiresAt(Instant.now().plus(Duration.ofMinutes(10)));
         o2 = bookingOfferRepository.save(o2);
 
         webSocketEventBridge.clearCapturedEvents();
@@ -451,7 +451,7 @@ class OfferStatsAndRealtimeSyncTests {
         b1OfferP1.setEstimatedMin(BigDecimal.valueOf(100000));
         b1OfferP1.setEstimatedMax(BigDecimal.valueOf(150000));
         b1OfferP1.setEstimatedArrivalMinutes(10);
-        b1OfferP1.setExpiresAt(LocalDateTime.now().plusMinutes(10));
+        b1OfferP1.setExpiresAt(Instant.now().plus(Duration.ofMinutes(10)));
         b1OfferP1 = bookingOfferRepository.save(b1OfferP1);
 
         BookingOffer b2OfferP1 = new BookingOffer();
@@ -461,7 +461,7 @@ class OfferStatsAndRealtimeSyncTests {
         b2OfferP1.setEstimatedMin(BigDecimal.valueOf(120000));
         b2OfferP1.setEstimatedMax(BigDecimal.valueOf(180000));
         b2OfferP1.setEstimatedArrivalMinutes(12);
-        b2OfferP1.setExpiresAt(LocalDateTime.now().plusMinutes(10));
+        b2OfferP1.setExpiresAt(Instant.now().plus(Duration.ofMinutes(10)));
         b2OfferP1 = bookingOfferRepository.save(b2OfferP1);
 
         BookingOffer b2OfferP2 = new BookingOffer();
@@ -471,7 +471,7 @@ class OfferStatsAndRealtimeSyncTests {
         b2OfferP2.setEstimatedMin(BigDecimal.valueOf(130000));
         b2OfferP2.setEstimatedMax(BigDecimal.valueOf(190000));
         b2OfferP2.setEstimatedArrivalMinutes(15);
-        b2OfferP2.setExpiresAt(LocalDateTime.now().plusMinutes(10));
+        b2OfferP2.setExpiresAt(Instant.now().plus(Duration.ofMinutes(10)));
         b2OfferP2 = bookingOfferRepository.save(b2OfferP2);
 
         // 3a. Khách 1 chọn Thợ p1 -> b2OfferP1 trên booking 2 phải bị expire và phát OFFER_EXPIRED tới /topic/bookings/{booking2}

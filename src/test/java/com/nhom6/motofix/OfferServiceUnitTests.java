@@ -24,7 +24,8 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.math.BigDecimal;
-import java.time.LocalDateTime;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -86,7 +87,7 @@ class OfferServiceUnitTests {
         offer.setBooking(booking);
         offer.setProvider(provider);
         offer.setStatus(OfferStatus.PENDING);
-        offer.setExpiresAt(LocalDateTime.now().plusMinutes(5));
+        offer.setExpiresAt(Instant.now().plus(Duration.ofMinutes(5)));
 
         when(providerProfileRepository.findIdByUserId(userId)).thenReturn(Optional.of(providerId));
         when(offerRepository.findBookingIdForProviderOffer(offerId, providerId)).thenReturn(Optional.of(bookingId));

@@ -66,6 +66,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.time.LocalDateTime;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -348,7 +349,7 @@ class MapboxIntegrationAndTrackingTests {
         createdBookingIds.add(created.id());
 
         // Đưa lastSearchAt về quá khứ để đủ cooldown mở rộng sang vòng 2 (6 km)
-        jdbc.update("UPDATE bookings SET last_search_at=? WHERE id=?", LocalDateTime.now().minusMinutes(20), created.id());
+        jdbc.update("UPDATE bookings SET last_search_at=? WHERE id=?", LocalDateTime.now(ZoneOffset.UTC).minusMinutes(20), created.id());
 
         // Nếu Mapbox gặp lỗi hoàn toàn -> trả 503, KHÔNG fallback đường chim bay và KHÔNG tăng searchRound
         when(mapboxService.calculateMatrix(anyList(), anyDouble(), anyDouble()))

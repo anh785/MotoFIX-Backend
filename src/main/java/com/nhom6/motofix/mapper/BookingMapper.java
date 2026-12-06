@@ -81,15 +81,15 @@ public abstract class BookingMapper {
         );
     }
 
-    public java.time.LocalDateTime extractReviewDeadline(Booking booking) {
+    public java.time.Instant extractReviewDeadline(Booking booking) {
         if (booking == null) {
             return null;
         }
-        java.time.LocalDateTime completedAt = booking.getCompletedAt();
+        java.time.Instant completedAt = booking.getCompletedAt();
         if (completedAt == null && booking.getStatus() == com.nhom6.motofix.enums.BookingStatus.COMPLETED) {
             completedAt = booking.getUpdatedAt() != null ? booking.getUpdatedAt() : booking.getCreatedAt();
         }
-        return completedAt != null ? completedAt.plusHours(168) : null;
+        return completedAt != null ? completedAt.plus(java.time.Duration.ofHours(168)) : null;
     }
 
     public BigDecimal extractAcceptedTotalAmount(Booking booking) {

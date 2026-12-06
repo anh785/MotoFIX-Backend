@@ -21,7 +21,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
-import java.time.LocalDateTime;
+import java.time.Instant;
 import java.util.UUID;
 
 @Service
@@ -118,7 +118,7 @@ public class OfferService {
         if (offer.getStatus() != OfferStatus.PENDING) {
             throw new BadRequestException("Offer has already been responded to or has expired");
         }
-        if (!offer.getExpiresAt().isAfter(LocalDateTime.now(clock))) {
+        if (!offer.getExpiresAt().isAfter(Instant.now(clock))) {
             throw new BadRequestException("Offer has expired");
         }
         if (offer.getBooking().getStatus() != BookingStatus.SEARCHING) {

@@ -1,11 +1,12 @@
 package com.nhom6.motofix.entity;
 
+import com.nhom6.motofix.config.UtcInstantAttributeConverter;
 import com.nhom6.motofix.enums.Gender;
 import jakarta.persistence.*;
 import lombok.*;
 import org.hibernate.annotations.DynamicUpdate;
 
-import java.time.LocalDateTime;
+import java.time.Instant;
 import java.util.*;
 
 @Entity
@@ -51,14 +52,17 @@ public class User {
     @Column(name = "password_reset_token", length = 100)
     private String passwordResetToken;
 
+    @Convert(converter = UtcInstantAttributeConverter.class)
     @Column(name = "password_reset_token_expiry")
-    private LocalDateTime passwordResetTokenExpiry;
+    private Instant passwordResetTokenExpiry;
 
+    @Convert(converter = UtcInstantAttributeConverter.class)
     @Column(name = "created_at", nullable = false)
-    private LocalDateTime createdAt;
+    private Instant createdAt;
 
+    @Convert(converter = UtcInstantAttributeConverter.class)
     @Column(name = "updated_at", nullable = false)
-    private LocalDateTime updatedAt;
+    private Instant updatedAt;
 
     @ManyToMany(fetch = FetchType.EAGER)
     @JoinTable(
@@ -79,9 +83,13 @@ public class User {
 
     @PrePersist
     protected void onCreate() {
-        LocalDateTime now = LocalDateTime.now();
-        createdAt = now;
-        updatedAt = now;
+        Instant now = Instant.now();
+        if (createdAt == null) {
+            createdAt = now;
+        }
+        if (updatedAt == null) {
+            updatedAt = now;
+        }
         if (tokenVersion == null) {
             tokenVersion = 0;
         }
@@ -89,6 +97,6 @@ public class User {
 
     @PreUpdate
     protected void onUpdate() {
-        updatedAt = LocalDateTime.now();
+        updatedAt = Instant.now();
     }
 }

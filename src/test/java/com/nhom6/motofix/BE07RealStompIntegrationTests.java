@@ -44,7 +44,8 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
-import java.time.LocalDateTime;
+import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -251,14 +252,14 @@ public class BE07RealStompIntegrationTests {
         offer1.setBooking(booking);
         offer1.setProvider(profile1);
         offer1.setStatus(OfferStatus.PENDING);
-        offer1.setExpiresAt(LocalDateTime.now().plusMinutes(10));
+        offer1.setExpiresAt(Instant.now().plus(10, ChronoUnit.MINUTES));
         offer1 = bookingOfferRepository.save(offer1);
 
         BookingOffer offer2 = new BookingOffer();
         offer2.setBooking(booking);
         offer2.setProvider(profile2);
         offer2.setStatus(OfferStatus.PENDING);
-        offer2.setExpiresAt(LocalDateTime.now().plusMinutes(10));
+        offer2.setExpiresAt(Instant.now().plus(10, ChronoUnit.MINUTES));
         offer2 = bookingOfferRepository.save(offer2);
 
         // 3. Kết nối STOMP thật cho cả 3 người
@@ -372,7 +373,7 @@ public class BE07RealStompIntegrationTests {
         offer.setBooking(booking);
         offer.setProvider(profile1);
         offer.setStatus(OfferStatus.PENDING);
-        offer.setExpiresAt(LocalDateTime.now().plusMinutes(10));
+        offer.setExpiresAt(Instant.now().plus(10, ChronoUnit.MINUTES));
         offer = bookingOfferRepository.save(offer);
 
         StompSession customerSession = connectStomp(customerToken);

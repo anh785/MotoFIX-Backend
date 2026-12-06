@@ -11,7 +11,7 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
-import java.time.LocalDateTime;
+import java.time.Instant;
 import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
@@ -66,12 +66,12 @@ public interface BookingRepository extends JpaRepository<Booking, UUID> {
             Pageable pageable
     );
 
-    @Query("SELECT DISTINCT b FROM Booking b LEFT JOIN FETCH b.quotes q WHERE b.provider.id = :providerId AND b.status = :status AND COALESCE(b.completedAt, b.updatedAt, b.createdAt) >= :startOfDay AND COALESCE(b.completedAt, b.updatedAt, b.createdAt) <= :endOfDay")
+    @Query("SELECT DISTINCT b FROM Booking b LEFT JOIN FETCH b.quotes q WHERE b.provider.id = :providerId AND b.status = :status AND COALESCE(b.completedAt, b.updatedAt, b.createdAt) >= :startInclusive AND COALESCE(b.completedAt, b.updatedAt, b.createdAt) < :endExclusive")
     List<Booking> findCompletedBookingsWithQuotesByProviderAndDateRange(
             @Param("providerId") UUID providerId,
             @Param("status") BookingStatus status,
-            @Param("startOfDay") LocalDateTime startOfDay,
-            @Param("endOfDay") LocalDateTime endOfDay
+            @Param("startInclusive") Instant startInclusive,
+            @Param("endExclusive") Instant endExclusive
     );
 
     @Query("SELECT b FROM Booking b LEFT JOIN FETCH b.customer LEFT JOIN FETCH b.provider p LEFT JOIN FETCH p.user WHERE b.id = :id")

@@ -2,7 +2,7 @@ package com.nhom6.motofix.dto.respond;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
 
-import java.time.LocalDateTime;
+import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
 
@@ -14,7 +14,7 @@ public record BookingRouteResponse(
         Integer estimatedArrivalMinutes,
         Object geometry,
         List<RouteStepResponse> steps,
-        LocalDateTime calculatedAt,
-        LocalDateTime originRecordedAt
+        Instant calculatedAt,
+        Instant originRecordedAt
 ) {
 }

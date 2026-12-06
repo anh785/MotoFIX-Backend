@@ -38,7 +38,8 @@ import org.springframework.transaction.support.TransactionTemplate;
 import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.LocalDate;
-import java.time.LocalDateTime;
+import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.UUID;
 
@@ -177,7 +178,7 @@ public class BE07WebSocketSyncWorkflowTests {
         booking1.setVehicleModel("Air Blade");
         booking1.setVehicleLicensePlate("59-A1 12345");
         booking1.setProblemDescription("Xe chet may giua duong");
-        booking1.setCreatedAt(LocalDateTime.now().minusHours(1));
+        booking1.setCreatedAt(Instant.now().minus(1, ChronoUnit.HOURS));
         booking1 = bookingRepository.save(booking1);
     }
 
@@ -188,7 +189,7 @@ public class BE07WebSocketSyncWorkflowTests {
         quote.setStatus(QuoteStatus.ACCEPTED);
         quote.setDiagnosisNote("Sua xe");
         quote.setTotalAmount(amount);
-        quote.setCreatedAt(LocalDateTime.now().minusMinutes(30));
+        quote.setCreatedAt(Instant.now().minus(30, ChronoUnit.MINUTES));
 
         RepairQuoteItem item = new RepairQuoteItem();
         item.setName("Tien cong");

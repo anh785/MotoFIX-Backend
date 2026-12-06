@@ -21,8 +21,8 @@ import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
-import java.time.LocalDateTime;
-import java.time.ZoneOffset;
+import java.time.Clock;
+import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.Base64;
 import java.util.Locale;
@@ -51,6 +51,14 @@ public class PasswordRecoveryService {
     private final Executor mailExecutor;
     private final TransactionTemplate transactions;
     private final SecretKeySpec otpKey;
+    private Clock clock = Clock.systemUTC();
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setClock(Clock clock) {
+        if (clock != null) {
+            this.clock = clock;
+        }
+    }
 
     public PasswordRecoveryService(UserRepository users, PasswordEncoder passwords, AuthSessionService sessions,
                                    EmailService emailService, @Qualifier("passwordResetExecutor") Executor mailExecutor,
@@ -104,13 +112,13 @@ public class PasswordRecoveryService {
             return null;
         }
         StoredCode previous = storedCode(user);
-        LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
-        LocalDateTime expiry = user.getPasswordResetTokenExpiry();
+        Instant now = Instant.now(clock);
+        Instant expiry = user.getPasswordResetTokenExpiry();
         if (previous != null && expiry != null
-                && now.isBefore(expiry.minusMinutes(OTP_MINUTES).plusSeconds(RESEND_SECONDS))) {
+                && now.isBefore(expiry.minus(OTP_MINUTES, ChronoUnit.MINUTES).plusSeconds(RESEND_SECONDS))) {
             return null;
         }
-        long nowSeconds = now.toEpochSecond(ZoneOffset.UTC);
+        long nowSeconds = now.getEpochSecond();
         boolean sameWindow = previous != null && nowSeconds < previous.windowStart() + SEND_WINDOW_SECONDS;
         int sends = sameWindow ? previous.sends() + 1 : 1;
         if (sends > MAX_SENDS) {
@@ -125,7 +133,7 @@ public class PasswordRecoveryService {
             digest = digest(user.getId(), code);
         } while (previous != null && previous.digest().equals(digest));
 
-        expiry = now.plusMinutes(OTP_MINUTES).truncatedTo(ChronoUnit.MICROS);
+        expiry = now.plus(OTP_MINUTES, ChronoUnit.MINUTES).truncatedTo(ChronoUnit.MICROS);
         storeCode(user, new StoredCode(MAX_ATTEMPTS, sends, windowStart, digest));
         user.setPasswordResetTokenExpiry(expiry);
         return new IssuedCode(user.getEmail(), code, digest, expiry);
@@ -146,7 +154,7 @@ public class PasswordRecoveryService {
             return INVALID_CODE;
         }
         StoredCode stored = storedCode(user);
-        LocalDateTime expiry = user.getPasswordResetTokenExpiry();
+        Instant expiry = user.getPasswordResetTokenExpiry();
         if (stored == null || stored.attempts() == 0 || expiry == null) {
             return INVALID_CODE;
         }
@@ -155,7 +163,7 @@ public class PasswordRecoveryService {
         boolean matches = OTP.matcher(code).matches() && MessageDigest.isEqual(
                 stored.digest().getBytes(StandardCharsets.US_ASCII),
                 digest(user.getId(), code).getBytes(StandardCharsets.US_ASCII));
-        if (!LocalDateTime.now(ZoneOffset.UTC).isBefore(expiry)) {
+        if (!Instant.now(clock).isBefore(expiry)) {
             return matches ? "Password reset token has expired" : INVALID_CODE;
         }
         if (!matches) {
@@ -211,5 +219,5 @@ public class PasswordRecoveryService {
             return new StoredCode(remaining, sends, windowStart, digest);
         }
     }
-    private record IssuedCode(String email, String code, String digest, LocalDateTime expiry) {}
+    private record IssuedCode(String email, String code, String digest, Instant expiry) {}
 }

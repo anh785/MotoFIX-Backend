@@ -24,7 +24,7 @@ import org.springframework.security.access.AccessDeniedException;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
-import java.time.LocalDateTime;
+import java.time.Instant;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -115,7 +115,7 @@ class BookingCompletionAndReviewWorkflowTests {
         booking.setLatitude(10.762622);
         booking.setLongitude(106.660172);
         booking.setProblemDescription("Hong lop va bugi");
-        booking.setCreatedAt(LocalDateTime.now());
+        booking.setCreatedAt(Instant.now());
         booking = bookingRepository.save(booking);
     }
 
@@ -126,7 +126,7 @@ class BookingCompletionAndReviewWorkflowTests {
         quote.setStatus(status);
         quote.setDiagnosisNote("Quote v" + version);
         quote.setTotalAmount(BigDecimal.valueOf(150000));
-        quote.setCreatedAt(LocalDateTime.now());
+        quote.setCreatedAt(Instant.now());
 
         RepairQuoteItem item = new RepairQuoteItem();
         item.setName("Thay xam");
@@ -134,7 +134,7 @@ class BookingCompletionAndReviewWorkflowTests {
         item.setQuantity(1);
         item.setUnitPrice(BigDecimal.valueOf(150000));
         item.setAmount(BigDecimal.valueOf(150000));
-        item.setCreatedAt(LocalDateTime.now());
+        item.setCreatedAt(Instant.now());
         quote.addItem(item);
 
         return quoteRepository.save(quote);
@@ -474,7 +474,7 @@ class BookingCompletionAndReviewWorkflowTests {
         booking2.setLatitude(10.762622);
         booking2.setLongitude(106.660172);
         booking2.setProblemDescription("Thu xe");
-        booking2.setCreatedAt(LocalDateTime.now());
+        booking2.setCreatedAt(Instant.now());
         booking2 = bookingRepository.save(booking2);
 
         reviewService.createReview(booking2.getId(), new CreateReviewRequest(4, "Kha tot"), customer2);

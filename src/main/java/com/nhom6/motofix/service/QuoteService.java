@@ -21,7 +21,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
-import java.time.LocalDateTime;
+import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
 
@@ -65,7 +65,7 @@ public class QuoteService {
         quote.setBasedOnQuote(null);
         quote.setDiagnosisNote(request.diagnosisNote());
         quote.setStatus(QuoteStatus.PENDING);
-        quote.setCreatedAt(LocalDateTime.now());
+        quote.setCreatedAt(Instant.now());
 
         BigDecimal totalAmount = BigDecimal.ZERO;
         for (CreateQuoteItemRequest itemReq : request.items()) {
@@ -78,7 +78,7 @@ public class QuoteService {
 
             BigDecimal itemAmount = itemReq.unitPrice().multiply(BigDecimal.valueOf(itemReq.quantity()));
             item.setAmount(itemAmount);
-            item.setCreatedAt(LocalDateTime.now());
+            item.setCreatedAt(Instant.now());
 
             quote.addItem(item);
             totalAmount = totalAmount.add(itemAmount);
@@ -164,7 +164,7 @@ public class QuoteService {
 
         // Cập nhật trạng thái quote sang ACCEPTED
         quote.setStatus(QuoteStatus.ACCEPTED);
-        quote.setRespondedAt(LocalDateTime.now());
+        quote.setRespondedAt(Instant.now());
 
         // Nếu booking đang ở INSPECTING thì chuyển sang IN_PROGRESS
         if (booking.getStatus() == BookingStatus.INSPECTING) {
@@ -258,7 +258,7 @@ public class QuoteService {
         revisedQuote.setBasedOnQuote(basedQuote);
         revisedQuote.setDiagnosisNote(request.diagnosisNote());
         revisedQuote.setStatus(QuoteStatus.PENDING);
-        revisedQuote.setCreatedAt(LocalDateTime.now());
+        revisedQuote.setCreatedAt(Instant.now());
 
         BigDecimal totalAmount = BigDecimal.ZERO;
         for (CreateQuoteItemRequest itemReq : request.items()) {
@@ -271,7 +271,7 @@ public class QuoteService {
 
             BigDecimal itemAmount = itemReq.unitPrice().multiply(BigDecimal.valueOf(itemReq.quantity()));
             item.setAmount(itemAmount);
-            item.setCreatedAt(LocalDateTime.now());
+            item.setCreatedAt(Instant.now());
 
             revisedQuote.addItem(item);
             totalAmount = totalAmount.add(itemAmount);

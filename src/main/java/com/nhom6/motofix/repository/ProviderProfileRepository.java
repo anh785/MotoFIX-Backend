@@ -164,6 +164,7 @@ public interface ProviderProfileRepository extends JpaRepository<ProviderProfile
             @Param("radiusM") double radiusM,
             @Param("bookingId") UUID bookingId,
             @Param("customerId") UUID customerId,
+            /* booking_offers.expires_at is currently TIMESTAMP (storing UTC via UtcInstantAttributeConverter); pass UTC LocalDateTime until TIMESTAMPTZ migration */
             @Param("now") java.time.LocalDateTime now,
             @Param("minRecordedAt") java.time.Instant minRecordedAt,
             @Param("maxAccuracyM") double maxAccuracyM);

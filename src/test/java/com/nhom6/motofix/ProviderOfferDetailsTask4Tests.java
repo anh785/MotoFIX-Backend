@@ -16,7 +16,8 @@ import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.context.WebApplicationContext;
 
 import java.math.BigDecimal;
-import java.time.LocalDateTime;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.UUID;
 
 import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
@@ -56,7 +57,7 @@ class ProviderOfferDetailsTask4Tests {
         p.setApprovalStatus(ApprovalStatus.APPROVED); p.setActive(true); return providers.save(p);
     }
 
-    private BookingOffer offer(OfferStatus status, LocalDateTime expiresAt) {
+    private BookingOffer offer(OfferStatus status, Instant expiresAt) {
         BookingOffer o = new BookingOffer(); o.setBooking(booking); o.setProvider(provider);
         o.setStatus(status); o.setDistanceM(250d); o.setExpiresAt(expiresAt);
         o.setEstimatedMin(BigDecimal.valueOf(100000)); o.setEstimatedMax(BigDecimal.valueOf(150000));
@@ -79,7 +80,7 @@ class ProviderOfferDetailsTask4Tests {
 
     @Test
     void acceptedPastPendingTtlReturnsCompleteSnapshotAndMatchesList() throws Exception {
-        BookingOffer o = offer(OfferStatus.ACCEPTED, LocalDateTime.now().minusDays(1));
+        BookingOffer o = offer(OfferStatus.ACCEPTED, Instant.now().minus(Duration.ofDays(1)));
         mvc.perform(get(detail("accepted-offers", o.getId())).header("Authorization", "Bearer " + token))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.offerId").value(o.getId().toString()))
                 .andExpect(jsonPath("$.status").value("ACCEPTED"))
@@ -101,7 +102,7 @@ class ProviderOfferDetailsTask4Tests {
     void statusesAndDeadlinesAreConsistentBetweenBothListsAndDetails() throws Exception {
         for (OfferStatus state : OfferStatus.values()) {
             for (boolean live : new boolean[]{true, false}) {
-                BookingOffer o = offer(state, LocalDateTime.now().plusHours(live ? 1 : -1));
+                BookingOffer o = offer(state, Instant.now().plus(Duration.ofHours(live ? 1 : -1)));
                 for (String kind : new String[]{"incoming-offers", "accepted-offers"}) {
                     boolean valid = kind.equals("accepted-offers") ? state == OfferStatus.ACCEPTED : state == OfferStatus.PENDING && live;
                     mvc.perform(get(detail(kind, o.getId())).header("Authorization", "Bearer " + token))
@@ -116,7 +117,7 @@ class ProviderOfferDetailsTask4Tests {
 
     @Test
     void inaccessibleIdsAndMissingProviderAre404AndProviderPermissionIsRequired() throws Exception {
-        BookingOffer o = offer(OfferStatus.ACCEPTED, LocalDateTime.now().plusHours(1));
+        BookingOffer o = offer(OfferStatus.ACCEPTED, Instant.now().plus(Duration.ofHours(1)));
         User other = user("PROVIDER"); profile(other);
         for (String kind : new String[]{"incoming-offers", "accepted-offers"}) {
             mvc.perform(get(detail(kind, o.getId())).header("Authorization", "Bearer " + jwt.generateToken(other)))
@@ -134,7 +135,7 @@ class ProviderOfferDetailsTask4Tests {
     @Test
     void closedOrAssignedBookingsAreExcludedFromListsAndDetails() throws Exception {
         for (OfferStatus state : new OfferStatus[]{OfferStatus.PENDING, OfferStatus.ACCEPTED}) {
-            BookingOffer o = offer(state, LocalDateTime.now().plusHours(1));
+            BookingOffer o = offer(state, Instant.now().plus(Duration.ofHours(1)));
             for (BookingStatus bookingStatus : BookingStatus.values()) {
                 if (bookingStatus == BookingStatus.SEARCHING) continue;
                 booking.setStatus(bookingStatus); bookings.saveAndFlush(booking);
@@ -156,10 +157,10 @@ class ProviderOfferDetailsTask4Tests {
 
     @Test
     void choosingThisProviderAnotherProviderOrCancellingInvalidatesDetails() throws Exception {
-        BookingOffer own = offer(OfferStatus.ACCEPTED, LocalDateTime.now().minusHours(1));
+        BookingOffer own = offer(OfferStatus.ACCEPTED, Instant.now().minus(Duration.ofHours(1)));
         ProviderProfile other = profile(user("PROVIDER"));
         BookingOffer alternative = new BookingOffer(); alternative.setBooking(booking); alternative.setProvider(other);
-        alternative.setStatus(OfferStatus.ACCEPTED); alternative.setExpiresAt(LocalDateTime.now().plusHours(1));
+        alternative.setStatus(OfferStatus.ACCEPTED); alternative.setExpiresAt(Instant.now().plus(Duration.ofHours(1)));
         alternative = offers.saveAndFlush(alternative);
         bookingService.selectOffer(booking.getId(), alternative.getId(), customer.getId());
         assertUnavailable(own);
@@ -167,13 +168,13 @@ class ProviderOfferDetailsTask4Tests {
 
     @Test
     void selectingOwnOfferInvalidatesAcceptedDetails() throws Exception {
-        BookingOffer own = offer(OfferStatus.ACCEPTED, LocalDateTime.now().minusHours(1));
+        BookingOffer own = offer(OfferStatus.ACCEPTED, Instant.now().minus(Duration.ofHours(1)));
         bookingService.selectOffer(booking.getId(), own.getId(), customer.getId()); assertUnavailable(own);
     }
 
     @Test
     void cancellingBookingInvalidatesDetails() throws Exception {
-        BookingOffer own = offer(OfferStatus.ACCEPTED, LocalDateTime.now().plusHours(1));
+        BookingOffer own = offer(OfferStatus.ACCEPTED, Instant.now().plus(Duration.ofHours(1)));
         bookingService.cancelBooking(booking.getId(), new CancelBookingRequest("Hủy yêu cầu"), customer); assertUnavailable(own);
     }
 }

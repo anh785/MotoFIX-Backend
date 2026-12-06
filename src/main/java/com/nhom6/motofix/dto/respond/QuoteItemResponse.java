@@ -4,7 +4,7 @@ import com.nhom6.motofix.entity.RepairQuoteItem;
 import com.nhom6.motofix.enums.QuoteItemType;
 
 import java.math.BigDecimal;
-import java.time.LocalDateTime;
+import java.time.Instant;
 import java.util.UUID;
 
 public record QuoteItemResponse(
@@ -16,7 +16,7 @@ public record QuoteItemResponse(
         BigDecimal unitPrice,
         String description,
         BigDecimal amount,
-        LocalDateTime createdAt
+        Instant createdAt
 ) {
     public static QuoteItemResponse from(RepairQuoteItem item) {
         return new QuoteItemResponse(

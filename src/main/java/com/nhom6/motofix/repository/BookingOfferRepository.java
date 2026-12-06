@@ -10,7 +10,7 @@ import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
-import java.time.LocalDateTime;
+import java.time.Instant;
 import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
@@ -41,7 +41,7 @@ public interface BookingOfferRepository extends JpaRepository<BookingOffer, UUID
           AND b.provider IS NULL
         """)
     Optional<BookingOffer> findPendingDetailsForProvider(@Param("id") UUID id, @Param("providerId") UUID providerId,
-                                                       @Param("now") LocalDateTime now);
+                                                       @Param("now") Instant now);
 
     @Query("SELECT o.booking.id FROM BookingOffer o WHERE o.id = :id AND o.provider.id = :providerId")
     Optional<UUID> findBookingIdForProviderOffer(@Param("id") UUID id, @Param("providerId") UUID providerId);
@@ -82,7 +82,7 @@ public interface BookingOfferRepository extends JpaRepository<BookingOffer, UUID
     @Modifying(flushAutomatically = true, clearAutomatically = true)
     @Query("UPDATE BookingOffer o SET o.status = com.nhom6.motofix.enums.OfferStatus.EXPIRED "
             + "WHERE o.id = :id AND o.status = com.nhom6.motofix.enums.OfferStatus.PENDING AND o.expiresAt <= :now")
-    int expirePendingIfDue(@Param("id") UUID id, @Param("now") LocalDateTime now);
+    int expirePendingIfDue(@Param("id") UUID id, @Param("now") Instant now);
 
     @Query("""
         SELECT o FROM BookingOffer o
@@ -127,7 +127,7 @@ public interface BookingOfferRepository extends JpaRepository<BookingOffer, UUID
         """)
     int expireOffers(@Param("from") OfferStatus from,
                      @Param("to") OfferStatus to,
-                     @Param("now") LocalDateTime now);
+                     @Param("now") Instant now);
 
     @Modifying(flushAutomatically = true, clearAutomatically = true)
     @Query("""
@@ -156,7 +156,7 @@ public interface BookingOfferRepository extends JpaRepository<BookingOffer, UUID
             @Param("searchingStatus") BookingStatus searchingStatus);
 
     @Query("SELECT CASE WHEN COUNT(o) > 0 THEN TRUE ELSE FALSE END FROM BookingOffer o WHERE o.booking.id = :bookingId AND o.status = 'PENDING' AND o.expiresAt > :now")
-    boolean hasActivePendingOffers(@Param("bookingId") UUID bookingId, @Param("now") LocalDateTime now);
+    boolean hasActivePendingOffers(@Param("bookingId") UUID bookingId, @Param("now") Instant now);
 
     @Query("""
         SELECT o FROM BookingOffer o
@@ -179,7 +179,7 @@ public interface BookingOfferRepository extends JpaRepository<BookingOffer, UUID
         """)
     List<BookingOffer> findPendingIncomingOffersForProvider(
             @Param("providerId") UUID providerId,
-            @Param("now") LocalDateTime now,
+            @Param("now") Instant now,
             @Param("searchingStatus") BookingStatus searchingStatus);
 
     @Query("""
@@ -207,7 +207,7 @@ public interface BookingOfferRepository extends JpaRepository<BookingOffer, UUID
         """)
     List<Object[]> countActivePendingOffersByProviderIds(
             @Param("providerIds") Collection<UUID> providerIds,
-            @Param("now") LocalDateTime now);
+            @Param("now") Instant now);
 
     @Query("""
         SELECT o FROM BookingOffer o
@@ -218,7 +218,7 @@ public interface BookingOfferRepository extends JpaRepository<BookingOffer, UUID
         """)
     List<BookingOffer> findExpiredPendingOffers(
             @Param("status") OfferStatus status,
-            @Param("now") LocalDateTime now);
+            @Param("now") Instant now);
 
     @Query("""
         SELECT o FROM BookingOffer o

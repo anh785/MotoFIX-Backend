@@ -1,5 +1,6 @@
 package com.nhom6.motofix.entity;
 
+import com.nhom6.motofix.config.UtcInstantAttributeConverter;
 import com.nhom6.motofix.enums.QuoteStatus;
 import jakarta.persistence.*;
 import lombok.AllArgsConstructor;
@@ -8,7 +9,7 @@ import lombok.NoArgsConstructor;
 import lombok.Setter;
 
 import java.math.BigDecimal;
-import java.time.LocalDateTime;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
@@ -45,11 +46,13 @@ public class RepairQuote {
     @Column(nullable = false, length = 20)
     private QuoteStatus status = QuoteStatus.PENDING;
 
+    @Convert(converter = UtcInstantAttributeConverter.class)
     @Column(name = "created_at", nullable = false)
-    private LocalDateTime createdAt;
+    private Instant createdAt;
 
+    @Convert(converter = UtcInstantAttributeConverter.class)
     @Column(name = "responded_at")
-    private LocalDateTime respondedAt;
+    private Instant respondedAt;
 
     @OneToMany(mappedBy = "quote", cascade = CascadeType.ALL, orphanRemoval = true)
     private List<RepairQuoteItem> items = new ArrayList<>();
@@ -57,7 +60,7 @@ public class RepairQuote {
     @PrePersist
     protected void onCreate() {
         if (createdAt == null) {
-            createdAt = LocalDateTime.now();
+            createdAt = Instant.now();
         }
     }
 

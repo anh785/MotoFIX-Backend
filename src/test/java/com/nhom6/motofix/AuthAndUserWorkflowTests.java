@@ -682,7 +682,7 @@ class AuthAndUserWorkflowTests {
         offer.setEstimatedMin(java.math.BigDecimal.valueOf(100000));
         offer.setEstimatedMax(java.math.BigDecimal.valueOf(200000));
         offer.setEstimatedArrivalMinutes(15);
-        offer.setExpiresAt(java.time.LocalDateTime.now().plusMinutes(10));
+        offer.setExpiresAt(java.time.Instant.now().plus(java.time.Duration.ofMinutes(10)));
         offer = bookingOfferRepository.save(offer);
 
         // Thợ chuyển sang vai CUSTOMER
@@ -750,7 +750,7 @@ class AuthAndUserWorkflowTests {
         offer.setBooking(booking);
         offer.setProvider(profile);
         offer.setStatus(OfferStatus.PENDING);
-        offer.setExpiresAt(java.time.LocalDateTime.now().plusMinutes(5));
+        offer.setExpiresAt(java.time.Instant.now().plus(java.time.Duration.ofMinutes(5)));
         offer = bookingOfferRepository.save(offer);
 
         // Đăng xuất

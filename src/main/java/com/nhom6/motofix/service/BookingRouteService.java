@@ -12,7 +12,6 @@ import org.springframework.stereotype.Service;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
-import java.time.LocalDateTime;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
@@ -101,8 +100,8 @@ public class BookingRouteService {
                     etaMinutes,
                     details.geometry(),
                     details.steps(),
-                    LocalDateTime.ofInstant(completedAt, clock.getZone()),
-                    LocalDateTime.ofInstant(origin.getRecordedAt(), clock.getZone())
+                    completedAt,
+                    origin.getRecordedAt()
             );
             lastRequestedAt.put(rlKey, completedAt);
             created.complete(response);

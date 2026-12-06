@@ -30,6 +30,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.time.LocalDateTime;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -109,7 +110,7 @@ class MapboxPerformanceAndConcurrencyTests {
 
     private User createCustomer() {
         UUID id = UUID.randomUUID();
-        LocalDateTime now = LocalDateTime.now();
+        LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
         new TransactionTemplate(transactionManager).executeWithoutResult(status -> {
             jdbc.update(
                     "INSERT INTO users(id,full_name,email,phone,password_hash,status,\"current_role\",token_version,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)",
@@ -128,7 +129,7 @@ class MapboxPerformanceAndConcurrencyTests {
         List<Object[]> roles = new ArrayList<>();
         List<Object[]> profiles = new ArrayList<>();
         List<Object[]> locations = new ArrayList<>();
-        LocalDateTime now = LocalDateTime.now();
+        LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
         Timestamp tsNow = Timestamp.from(Instant.now());
 
         for (int i = 0; i < count; i++) {
@@ -240,7 +241,7 @@ class MapboxPerformanceAndConcurrencyTests {
                 c1.getId()
         );
         bookingIds.add(b1.id());
-        jdbc.update("UPDATE bookings SET last_search_at = ? WHERE id = ?", LocalDateTime.now().minusMinutes(16), b1.id());
+        jdbc.update("UPDATE bookings SET last_search_at = ? WHERE id = ?", LocalDateTime.now(ZoneOffset.UTC).minusMinutes(16), b1.id());
 
         ExecutorService pool = Executors.newFixedThreadPool(2);
         try {
@@ -272,7 +273,7 @@ class MapboxPerformanceAndConcurrencyTests {
                 c2.getId()
         );
         bookingIds.add(b2.id());
-        jdbc.update("UPDATE bookings SET last_search_at = ? WHERE id = ?", LocalDateTime.now().minusMinutes(16), b2.id());
+        jdbc.update("UPDATE bookings SET last_search_at = ? WHERE id = ?", LocalDateTime.now(ZoneOffset.UTC).minusMinutes(16), b2.id());
 
         CountDownLatch enteredMapbox = new CountDownLatch(1);
         CountDownLatch cancelledDone = new CountDownLatch(1);

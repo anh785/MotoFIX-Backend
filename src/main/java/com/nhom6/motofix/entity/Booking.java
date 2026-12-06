@@ -1,5 +1,6 @@
 package com.nhom6.motofix.entity;
 
+import com.nhom6.motofix.config.UtcInstantAttributeConverter;
 import com.nhom6.motofix.enums.BookingStatus;
 import com.nhom6.motofix.enums.PaymentMethod;
 import jakarta.persistence.*;
@@ -8,7 +9,7 @@ import lombok.Getter;
 import lombok.NoArgsConstructor;
 import lombok.Setter;
 
-import java.time.LocalDateTime;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
@@ -42,8 +43,9 @@ public class Booking {
     @Column(name = "search_round")
     private Integer searchRound = 1;
 
+    @Convert(converter = UtcInstantAttributeConverter.class)
     @Column(name = "last_search_at")
-    private LocalDateTime lastSearchAt;
+    private Instant lastSearchAt;
 
     @Column(nullable = false)
     private Double latitude;
@@ -59,14 +61,17 @@ public class Booking {
     @Column(name = "payment_method", length = 20)
     private PaymentMethod paymentMethod;
 
+    @Convert(converter = UtcInstantAttributeConverter.class)
     @Column(name = "created_at", nullable = false)
-    private LocalDateTime createdAt;
+    private Instant createdAt;
 
+    @Convert(converter = UtcInstantAttributeConverter.class)
     @Column(name = "updated_at")
-    private LocalDateTime updatedAt;
+    private Instant updatedAt;
 
+    @Convert(converter = UtcInstantAttributeConverter.class)
     @Column(name = "completed_at")
-    private LocalDateTime completedAt;
+    private Instant completedAt;
 
     @ManyToOne(fetch = FetchType.LAZY, optional = false)
     @JoinColumn(name = "customer_id", nullable = false)
@@ -90,7 +95,7 @@ public class Booking {
 
     @PrePersist
     protected void onCreate() {
-        LocalDateTime now = LocalDateTime.now();
+        Instant now = Instant.now();
         if (createdAt == null) {
             createdAt = now;
         }
@@ -104,7 +109,7 @@ public class Booking {
 
     @PreUpdate
     protected void onUpdate() {
-        updatedAt = LocalDateTime.now();
+        updatedAt = Instant.now();
     }
 
     public void addMedia(BookingMedia m) {

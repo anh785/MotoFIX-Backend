@@ -9,7 +9,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
-import java.time.LocalDateTime;
+import java.time.Instant;
 import java.util.List;
 
 @Slf4j
@@ -28,7 +28,7 @@ public class OfferExpirationJob {
 
     @Scheduled(fixedDelay = 60_000)
     public void expirePendingOffers() {
-        LocalDateTime now = LocalDateTime.now(clock);
+        Instant now = Instant.now(clock);
         List<BookingOffer> expired = bookingOfferRepository.findExpiredPendingOffers(OfferStatus.PENDING, now);
         if (expired.isEmpty()) {
             return;

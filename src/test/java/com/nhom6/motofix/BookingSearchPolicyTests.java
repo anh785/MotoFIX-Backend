@@ -22,7 +22,7 @@ class BookingSearchPolicyTests {
         ReflectionTestUtils.setField(policy, "searchWait", Duration.ofMinutes(15));
         Instant start = Instant.parse("2026-12-01T00:00:00Z");
         Booking b = new Booking(); b.setId(UUID.randomUUID());
-        b.setLastSearchAt(LocalDateTime.ofInstant(start, ZoneOffset.UTC));
+        b.setLastSearchAt(start);
         policy.setClock(Clock.fixed(start.plusSeconds(899), ZoneOffset.UTC));
         assertFalse(policy.canSearchAgain(b)); verifyNoInteractions(repository);
         policy.setClock(Clock.fixed(start.plusSeconds(900), ZoneOffset.UTC));
@@ -41,7 +41,7 @@ class BookingSearchPolicyTests {
     void waitDurationComesFromConfiguration() {
         BookingSearchPolicy policy = new BookingSearchPolicy(mock(BookingOfferRepository.class));
         ReflectionTestUtils.setField(policy, "searchWait", Duration.ofMinutes(7));
-        Booking booking = new Booking(); booking.setLastSearchAt(LocalDateTime.of(2026, 12, 1, 7, 0));
-        assertEquals(booking.getLastSearchAt().plusMinutes(7), policy.nextSearchAvailableAt(booking));
+        Booking booking = new Booking(); booking.setLastSearchAt(Instant.parse("2026-12-01T07:00:00Z"));
+        assertEquals(booking.getLastSearchAt().plus(Duration.ofMinutes(7)), policy.nextSearchAvailableAt(booking));
     }
 }
