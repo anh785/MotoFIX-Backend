@@ -2,7 +2,7 @@ package com.nhom6.motofix.dto.respond;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
 
-import java.time.LocalDateTime;
+import java.time.Instant;
 import java.util.UUID;
 
 @JsonInclude(JsonInclude.Include.NON_NULL)
@@ -14,8 +14,8 @@ public record BookingProviderLocationResponse(
         Double accuracyM,
         Double heading,
         Double speedMps,
-        LocalDateTime recordedAt,
-        LocalDateTime updatedAt,
+        Instant recordedAt,
+        Instant updatedAt,
         boolean stale,
         String message
 ) {

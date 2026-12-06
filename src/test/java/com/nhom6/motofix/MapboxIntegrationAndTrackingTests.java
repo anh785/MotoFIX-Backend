@@ -51,6 +51,7 @@ import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
@@ -71,6 +72,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
+import static org.hamcrest.Matchers.endsWith;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.anyDouble;
 import static org.mockito.ArgumentMatchers.anyList;
@@ -89,6 +91,10 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @SpringBootTest
+@TestPropertySource(properties = {
+        "provider.location.max-age=300s",
+        "provider.location.max-accuracy-m=200.0"
+})
 class MapboxIntegrationAndTrackingTests {
 
     // Tọa độ riêng biệt (Vũng Tàu) để cô lập hoàn toàn với dữ liệu seed
@@ -246,9 +252,9 @@ class MapboxIntegrationAndTrackingTests {
                         .content("{\"isActive\":true}"))
                 .andExpect(status().isBadRequest());
 
-        // 1b. GPS không hợp lệ (accuracy > 100m hoặc recordedAt quá hạn > 120s) -> 400
+        // 1b. GPS không hợp lệ (accuracy > 200m hoặc recordedAt quá hạn > 300s) -> 400
         UpdateProviderLocationRequest badAccuracy = new UpdateProviderLocationRequest(
-                BASE_LAT, BASE_LNG, 150.0, 90.0, 5.0, Instant.now());
+                BASE_LAT, BASE_LNG, 250.0, 90.0, 5.0, Instant.now());
         mockMvc.perform(put("/api/providers/me/location")
                         .header("Authorization", "Bearer " + pToken)
                         .contentType(MediaType.APPLICATION_JSON)
@@ -256,7 +262,7 @@ class MapboxIntegrationAndTrackingTests {
                 .andExpect(status().isBadRequest());
 
         UpdateProviderLocationRequest staleGps = new UpdateProviderLocationRequest(
-                BASE_LAT, BASE_LNG, 10.0, 90.0, 5.0, Instant.now().minusSeconds(180));
+                BASE_LAT, BASE_LNG, 10.0, 90.0, 5.0, Instant.now().minusSeconds(360));
         mockMvc.perform(put("/api/providers/me/location")
                         .header("Authorization", "Bearer " + pToken)
                         .contentType(MediaType.APPLICATION_JSON)
@@ -274,6 +280,8 @@ class MapboxIntegrationAndTrackingTests {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.updated").value(true))
                 .andExpect(jsonPath("$.stale").value(false))
+                .andExpect(jsonPath("$.recordedAt", endsWith("Z")))
+                .andExpect(jsonPath("$.updatedAt", endsWith("Z")))
                 .andExpect(jsonPath("$.latitude").value(BASE_LAT));
 
         ProviderProfile afterGps = providerProfileRepository.findById(profile.getId()).orElseThrow();
@@ -462,6 +470,8 @@ class MapboxIntegrationAndTrackingTests {
                         .header("Authorization", "Bearer " + custToken))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.latitude").value(BASE_LAT + 0.005))
+                .andExpect(jsonPath("$.recordedAt", endsWith("Z")))
+                .andExpect(jsonPath("$.updatedAt", endsWith("Z")))
                 .andExpect(jsonPath("$.stale").value(false));
 
         mockMvc.perform(get("/api/bookings/" + created.id() + "/route")
@@ -498,9 +508,9 @@ class MapboxIntegrationAndTrackingTests {
         assertThrows(AccessDeniedException.class, () ->
                 stompAuthChannelInterceptor.preSend(strangerSub, mock(MessageChannel.class)));
 
-        // Nếu GPS mất/hết hạn -> báo stale=true, KHÔNG tự đổi trạng thái booking
+        // Nếu GPS mất/hết hạn (> 300s) -> báo stale=true, KHÔNG tự đổi trạng thái booking
         jdbc.update("UPDATE provider_locations SET recorded_at=? WHERE provider_id=?",
-                Timestamp.from(Instant.now().minusSeconds(300)), p.getId());
+                Timestamp.from(Instant.now().minusSeconds(360)), p.getId());
         mockMvc.perform(get("/api/bookings/" + created.id() + "/provider-location")
                         .header("Authorization", "Bearer " + custToken))
                 .andExpect(status().isOk())

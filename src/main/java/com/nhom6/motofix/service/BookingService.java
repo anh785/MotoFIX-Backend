@@ -75,10 +75,10 @@ public class BookingService {
     @Value("${booking.offer-ttl}")
     private Duration offerTtl;
 
-    @Value("${provider.location.max-age:120s}")
+    @Value("${provider.location.max-age:300s}")
     private Duration locationMaxAge;
 
-    @Value("${provider.location.max-accuracy-m:100.0}")
+    @Value("${provider.location.max-accuracy-m:200.0}")
     private double locationMaxAccuracyM;
 
     private java.time.Clock clock = java.time.Clock.systemDefaultZone();
@@ -796,8 +796,8 @@ public class BookingService {
                 loc.getAccuracyM(),
                 loc.getHeading(),
                 loc.getSpeedMps(),
-                LocalDateTime.ofInstant(loc.getRecordedAt(), clock.getZone()),
-                LocalDateTime.ofInstant(loc.getUpdatedAt(), clock.getZone()),
+                loc.getRecordedAt(),
+                loc.getUpdatedAt(),
                 stale,
                 stale ? "Vị trí GPS của thợ hiện không còn cập nhật" : null
         );

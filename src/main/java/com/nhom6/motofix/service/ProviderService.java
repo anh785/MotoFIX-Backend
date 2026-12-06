@@ -83,10 +83,10 @@ public class ProviderService {
     private final WebSocketSyncService webSocketSyncService;
     private final SupabaseStorageService supabaseStorageService;
 
-    @Value("${provider.location.max-age:120s}")
+    @Value("${provider.location.max-age:300s}")
     private Duration locationMaxAge;
 
-    @Value("${provider.location.max-accuracy-m:100.0}")
+    @Value("${provider.location.max-accuracy-m:200.0}")
     private double locationMaxAccuracyM;
 
     @Value("${spring.supabase.signed-url-ttl-seconds:120}")
@@ -389,8 +389,8 @@ public class ProviderService {
                         current.getAccuracyM(),
                         current.getHeading(),
                         current.getSpeedMps(),
-                        LocalDateTime.ofInstant(current.getRecordedAt(), clock.getZone()),
-                        LocalDateTime.ofInstant(current.getUpdatedAt(), clock.getZone()),
+                        current.getRecordedAt(),
+                        current.getUpdatedAt(),
                         false,
                         null
                 );
@@ -406,8 +406,8 @@ public class ProviderService {
                     current.getAccuracyM(),
                     current.getHeading(),
                     current.getSpeedMps(),
-                    LocalDateTime.ofInstant(current.getRecordedAt(), clock.getZone()),
-                    LocalDateTime.ofInstant(current.getUpdatedAt(), clock.getZone()),
+                    current.getRecordedAt(),
+                    current.getUpdatedAt(),
                     current.getRecordedAt().isBefore(nowInstant.minus(locationMaxAge)),
                     updated
             );
@@ -420,8 +420,8 @@ public class ProviderService {
                 request.accuracyM(),
                 request.heading(),
                 request.speedMps(),
-                LocalDateTime.ofInstant(recordedAt, clock.getZone()),
-                LocalDateTime.ofInstant(nowInstant, clock.getZone()),
+                recordedAt,
+                nowInstant,
                 false,
                 updated
         );
