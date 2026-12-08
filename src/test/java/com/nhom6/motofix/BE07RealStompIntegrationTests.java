@@ -504,6 +504,7 @@ public class BE07RealStompIntegrationTests {
         booking.setCustomer(customer);
         booking.setStatus(BookingStatus.SEARCHING);
         booking.setSearchRound(1);
+        booking.setProblemDescription("Xe gặp sự cố test BE07");
         booking.setAddress("111 Nguyễn Trãi, Quận 5");
         booking.setLatitude(10.7500);
         booking.setLongitude(106.6700);
