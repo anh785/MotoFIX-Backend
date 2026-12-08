@@ -1,0 +1,185 @@
+name: Backend CI
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+    branches: [main, develop]
+
+concurrency:
+  group: backend-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  unit-tests:
+    name: Pure Unit Tests (Java 17)
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: maven
+
+      - name: Make Maven Wrapper executable
+        run: chmod +x mvnw
+
+      - name: Run offline unit tests (no database)
+        run: >-
+          ./mvnw -B test
+          -Dtest=BookingSearchPolicyTests,MapboxServiceUnitTests,OfferServiceUnitTests,ProviderLocationTimezoneTests,RefreshTokenServiceTests,RefreshTokenStompTests,SmtpEmailServiceTests
+
+  integration-tests-and-package:
+    name: Integration Tests (Ephemeral PostGIS) & Package
+    runs-on: ubuntu-latest
+    needs: unit-tests
+
+    services:
+      postgres:
+        image: postgis/postgis:16-3.4
+        env:
+          POSTGRES_DB: postgres
+          POSTGRES_USER: motofix_ci
+          POSTGRES_PASSWORD: motofix_ci_password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U motofix_ci -d postgres"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: maven
+
+      - name: Install PostgreSQL client
+        run: sudo apt-get update && sudo apt-get install -y postgresql-client
+
+      - name: Initialize ephemeral CI database schema from template0
+        env:
+          PGPASSWORD: motofix_ci_password
+        run: |
+          psql -h 127.0.0.1 -U motofix_ci -d postgres -v ON_ERROR_STOP=1 -c "DROP DATABASE IF EXISTS motofix_ci;"
+          psql -h 127.0.0.1 -U motofix_ci -d postgres -v ON_ERROR_STOP=1 -c "CREATE DATABASE motofix_ci TEMPLATE template0 ENCODING 'UTF8';"
+          psql -h 127.0.0.1 -U motofix_ci -d motofix_ci -v ON_ERROR_STOP=1 -f docs/motofix/supabase-staging-init.sql
+
+      - name: Verify CI database extensions, PostGIS, triggers & RLS
+        env:
+          PGPASSWORD: motofix_ci_password
+        run: |
+          psql -h 127.0.0.1 -U motofix_ci -d motofix_ci -v ON_ERROR_STOP=1 <<'SQL'
+          DO $$
+          DECLARE
+            ext_count integer;
+            rls_count integer;
+            trig_count integer;
+            idx_count integer;
+            dist double precision;
+          BEGIN
+            SELECT count(*) INTO ext_count
+            FROM pg_extension e
+            JOIN pg_namespace n ON n.oid = e.extnamespace
+            WHERE e.extname IN ('postgis', 'pgcrypto')
+              AND n.nspname = 'extensions';
+            IF ext_count <> 2 THEN
+              RAISE EXCEPTION 'Expected postgis and pgcrypto in schema extensions, found %', ext_count;
+            END IF;
+
+            SELECT extensions.ST_Distance(
+              extensions.ST_SetSRID(extensions.ST_MakePoint(106.70, 10.78), 4326)::extensions.geography,
+              extensions.ST_SetSRID(extensions.ST_MakePoint(106.80, 10.87), 4326)::extensions.geography
+            ) INTO dist;
+            IF dist <= 0 THEN
+              RAISE EXCEPTION 'Expected positive PostGIS ST_Distance, got %', dist;
+            END IF;
+
+            IF NOT extensions.ST_DWithin(
+              extensions.ST_SetSRID(extensions.ST_MakePoint(106.70, 10.78), 4326)::extensions.geography,
+              extensions.ST_SetSRID(extensions.ST_MakePoint(106.701, 10.781), 4326)::extensions.geography,
+              500
+            ) THEN
+              RAISE EXCEPTION 'Expected ST_DWithin to return true';
+            END IF;
+
+            SELECT count(*) INTO trig_count
+            FROM pg_trigger t
+            JOIN pg_class c ON c.oid = t.tgrelid
+            JOIN pg_namespace n ON n.oid = c.relnamespace
+            WHERE n.nspname = 'public'
+              AND NOT t.tgisinternal
+              AND t.tgname IN (
+                'trg_sync_provider_profile_location_geography',
+                'trg_sync_provider_location_geography',
+                'revoke_sessions_on_account_lock'
+              );
+            IF trig_count <> 3 THEN
+              RAISE EXCEPTION 'Expected 3 triggers in public, found %', trig_count;
+            END IF;
+
+            SELECT count(*) INTO idx_count
+            FROM pg_indexes
+            WHERE schemaname = 'public'
+              AND indexname IN (
+                'idx_provider_profile_location_gist',
+                'idx_provider_locations_location_gist'
+              );
+            IF idx_count <> 2 THEN
+              RAISE EXCEPTION 'Expected 2 GIST indexes in public, found %', idx_count;
+            END IF;
+
+            SELECT count(*) INTO rls_count
+            FROM pg_class c
+            JOIN pg_namespace n ON n.oid = c.relnamespace
+            WHERE n.nspname = 'public'
+              AND c.relkind = 'r'
+              AND c.relrowsecurity = true;
+            IF rls_count <> 15 THEN
+              RAISE EXCEPTION 'Expected 15 public tables with RLS enabled, found %', rls_count;
+            END IF;
+          END $$;
+          SQL
+
+      - name: Make Maven Wrapper executable
+        run: chmod +x mvnw
+
+      - name: Generate ephemeral CI JWT_SECRET (Base64)
+        run: |
+          CI_JWT_SECRET="$(openssl rand -base64 64 | tr -d '\n')"
+          echo "::add-mask::${CI_JWT_SECRET}"
+          echo "JWT_SECRET=${CI_JWT_SECRET}" >> "$GITHUB_ENV"
+
+      - name: Run integration tests against ephemeral CI Postgres
+        env:
+          DB_URL: jdbc:postgresql://127.0.0.1:5432/motofix_ci
+          DB_USERNAME: motofix_ci
+          DB_PASSWORD: motofix_ci_password
+          AUTH_TEST_DB_URL: jdbc:postgresql://127.0.0.1:5432/motofix_ci
+          AUTH_TEST_DB_USERNAME: motofix_ci
+          AUTH_TEST_DB_PASSWORD: motofix_ci_password
+          SUPABASE_URL: https://ci-placeholder.supabase.co
+          SUPABASE_KEY: ci-placeholder-key-not-used
+          SUPABASE_BUCKET_IMAGES: booking-images
+          SUPABASE_BUCKET_VIDEOS: booking-videos
+          SUPABASE_BUCKET_PROVIDER_DOCUMENTS: provider-documents
+          BOOKING_OFFER_TTL: 30m
+          MAPBOX_ACCESS_TOKEN: ""
+          AUTH_CORS_ALLOWED_ORIGINS: http://localhost:5173
+        run: >-
+          ./mvnw -B test
+          -Dtest=ProductionDeploymentTests,RefreshTokenPostgresTests,RefreshTokenHttpTests,AuthAndUserWorkflowTests,CustomerVehicleWorkflowTests
+
+      - name: Build application JAR
+        run: ./mvnw -B package -DskipTests
