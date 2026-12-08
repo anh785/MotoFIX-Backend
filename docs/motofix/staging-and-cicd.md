@@ -1,16 +1,16 @@
 # Hướng dẫn Thiết lập Môi trường Staging, CI/CD & Phát hành MotoFix
 
-Tài liệu này mô tả quy trình tách biệt hoàn toàn **Staging (`develop`)** và **Production (`main`)** cho cả `MotoFIX-Frontend` (Vercel) và `IE104-InternetVaCongNgheWeb-Backend` (Render + Supabase), kèm pipeline GitHub Actions CI/CD và quy tắc phát hành `v1.0.0`.
+Tài liệu này mô tả quy trình tách biệt hoàn toàn **Staging (`develop`)** và **Production (`main`)** cho cả `MotoFIX-Frontend` (dùng **2 project Vercel riêng biệt**) và `IE104-InternetVaCongNgheWeb-Backend` (dùng **2 service Render** + **2 project Supabase** riêng biệt), kèm pipeline GitHub Actions CI/CD và quy tắc phát hành `v1.0.0`.
 
 ---
 
 ## 1. Quy trình Git Branch & Môi trường
 
-| Nhánh | Môi trường | Frontend (Vercel) | Backend (Render) | Database & Storage | Google Analytics 4 |
+| Nhánh | Môi trường | Frontend (2 Project Vercel riêng) | Backend (2 Service Render riêng) | Database & Storage (2 Project Supabase riêng) | Google Analytics 4 |
 |---|---|---|---|---|---|
-| `feature/*` | Local Dev | `localhost:5173` | `localhost:8080` (`dev`) | Supabase Dev / Local | Tắt mặc định (`VITE_GA_ENABLE_IN_DEV=false`) |
-| `develop` | **Staging** | Vercel Preview (branch `develop`) | `motofix-backend-staging` (`SPRING_PROFILES_ACTIVE=staging`) | **Supabase Staging riêng** | **Tắt** (`VITE_GA_MEASUREMENT_ID` để trống + hostname guard) |
-| `main` | **Production** | Vercel Production | `motofix-backend` (`SPRING_PROFILES_ACTIVE=prod`) | **Supabase Production** | **Bật** (`VITE_GA_MEASUREMENT_ID=G-...`) |
+| `feature/*` | Local Dev | `localhost:5173` | `localhost:8080` (`dev`) | Supabase Dev / Docker PostGIS | Tắt mặc định (`VITE_GA_ENABLE_IN_DEV=false`) |
+| `develop` | **Staging** | **Project Vercel Staging** (nhánh `develop`) | **Render Staging** `motofix-backend-staging` (`SPRING_PROFILES_ACTIVE=staging`) | **Supabase Staging riêng** | **Tắt** (`VITE_GA_MEASUREMENT_ID` để trống + hostname guard) |
+| `main` | **Production** | **Project Vercel Production** (nhánh `main`) | **Render Production** `motofix-backend` (`SPRING_PROFILES_ACTIVE=prod`) | **Supabase Production** | **Bật** (`VITE_GA_MEASUREMENT_ID=G-...`) |
 
 Nguyên tắc:
 - Mọi tính năng mới đi từ `feature/*` → Pull Request vào `develop` → kiểm thử trên **Staging** → Pull Request từ `develop` vào `main` → phát hành **Production** và gắn tag `v1.x.x`.
@@ -126,3 +126,11 @@ git tag -a v1.0.0 -m "MotoFix v1.0.0 - Production Release"
 git push origin v1.0.0
 ```
 Sau đó trên GitHub → **Releases → Draft a new release** → chọn tag `v1.0.0` để lưu biên bản phát hành chính thức.
+
+---
+
+## 7. Tài liệu liên quan
+
+- [database-and-security.md](./database-and-security.md) — Schema 15 bảng, migration, Storage & bảo mật
+- [troubleshooting.md](./troubleshooting.md) — Hướng dẫn xử lý lỗi CORS, Refresh Token, GPS, WebSocket & PostGIS CI
+- [FINAL_TESTING_REPORT.md](../../../MotoFIX-Frontend/docs/final-testing/FINAL_TESTING_REPORT.md) — Báo cáo kiểm thử cuối & Bảng UAT
