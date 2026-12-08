@@ -129,6 +129,7 @@ class BE05StateMachineAndQuoteVersionTests {
             b.setProvider(providerProfile);
         }
         b.setStatus(status);
+        b.setProblemDescription("Xe gặp sự cố test BE05");
         b.setAddress("123 Hai Ba Trung, Q1, HCMC");
         b.setLatitude(10.7769);
         b.setLongitude(106.7009);
