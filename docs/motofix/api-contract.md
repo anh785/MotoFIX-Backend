@@ -1,8 +1,8 @@
 # MotoFix Backend · Hợp đồng API (API Contract)
 
-> **Phiên bản tài liệu:** 1.8.0 (Hoàn thành đợt BE09 · Nghiệm thu toàn diện & xuất hợp đồng cho AI frontend)  
-> **Phiên bản mã nguồn cơ sở (Git commit):** `BE09-release` (Branch: `main`)  
-> **Hệ thống:** Java 17 / Spring Boot 4.1.1 / PostgreSQL 17.6 PostGIS / Supabase Storage  
+> **Phiên bản tài liệu:** 2.0.0 (Cập nhật đối chiếu mã nguồn & nghiệm thu cuối kỳ)  
+> **Nhánh cơ sở:** `develop` / `main` (Spring Boot 4.1.1 / Java 17)  
+> **Hệ thống:** Java 17 / Spring Boot 4.1.1 / PostgreSQL 16 PostGIS (`extensions.geography`) / Supabase Storage  
 
 ---
 
@@ -1110,7 +1110,7 @@
 | Mã HTTP | Ý nghĩa | Dấu hiệu nhận biết trong Body | Cách hiển thị trên UI Frontend |
 |---|---|---|---|
 | `400 Bad Request` | Dữ liệu không hợp lệ | `"message": "..."`, các lỗi Bean Validation | Hiển thị thông báo lỗi màu đỏ ngay dưới trường nhập liệu hoặc toast cảnh báo. |
-| `401 Unauthorized` | Phiên làm việc hết hạn | `"tokenVersion"` thay đổi, token invalid/expired | Xóa JWT khỏi `localStorage`, điều hướng người dùng về màn hình `/login` kèm toast "Phiên đăng nhập đã hết hạn". |
+| `401 Unauthorized` | Phiên làm việc hết hạn | `"tokenVersion"` thay đổi, token invalid/expired | Xóa Access Token khỏi bộ nhớ RAM (Zustand), tự thử `POST /api/auth/refresh`; nếu thất bại thì điều hướng về `/login` kèm toast "Phiên đăng nhập đã hết hạn". |
 | `403 Forbidden` | Không có quyền truy cập | Người ngoài hoặc sai role | Hiển thị modal hoặc toast "Bạn không có quyền thực hiện hành động này". |
 | `404 Not Found` | Không tìm thấy tài nguyên | ID không tồn tại | Hiển thị trang hoặc empty-state "Không tìm thấy dữ liệu". |
 | `409 Conflict` | Xung đột nghiệp vụ | Có `bookingId`, `bookingStatus` hoặc thông báo xung đột | Xử lý theo từng tình huống: |
@@ -1212,5 +1212,42 @@
 ### 13.5. WebSocket theo dõi vị trí (`/topic/bookings/{bookingId}/location`)
 - **Phân quyền SUBSCRIBE:** Chỉ Khách hàng chủ đơn hoặc Thợ được phân công, và chỉ khi booking ở trạng thái `PROVIDER_EN_ROUTE`.
 - **Event:** `PROVIDER_LOCATION_UPDATED` (phát sau khi lưu GPS thành công, `data` có cấu trúc giống `GET /api/bookings/{id}/provider-location`).
+
+---
+
+## 14. Cập nhật Hợp đồng API & WebSocket mới nhất (Đối chiếu mã nguồn Final Release)
+
+### 14.1. Health Check & Môi trường Production/Staging
+- `GET /health` (`HealthController`): Công khai, trả về `200 OK` kèm header `Cache-Control: no-store` và body `{"status":"UP"}`. Dùng cho Render Health Check.
+- `TestController` (`/api/test/images`, `/api/test/videos`): Gắn `@Profile("!prod")`, bị vô hiệu hóa hoàn toàn khi `SPRING_PROFILES_ACTIVE=prod`.
+
+### 14.2. Refresh Token Rotation, Cookie `HttpOnly` & CSRF Header
+- `POST /api/auth/login`, `POST /api/auth/refresh`, `POST /api/auth/logout`: Bắt buộc header `X-MotoFix-CSRF: 1` (chặn `403` nếu thiếu).
+- `POST /api/auth/refresh`: Đọc cookie `HttpOnly` tên `motofix_refresh` (path `/api/auth`, `SameSite=None; Secure` ở `staging`/`prod`), xoay vòng token trong bảng `auth_sessions` / `auth_refresh_tokens`. Trả `409 Conflict` nếu trùng request rotation đồng thời (`CONCURRENT`) để Frontend đồng bộ qua `BroadcastChannel` thay vì văng đăng xuất.
+
+### 14.3. Hồ sơ Thợ & Giấy tờ riêng tư (Signed URL)
+- `POST /api/providers/documents` (`multipart/form-data`): Tải CCCD/GPKD vào bucket riêng tư `provider-documents`, trả về đường dẫn nội bộ (không lưu Signed URL hết hạn vào DB).
+- `GET /api/providers/me/documents/{docType}/signed-url`: Thợ lấy Signed URL ngắn hạn (`SUPABASE_SIGNED_URL_TTL_SECONDS`, mặc định `120s`) để xem giấy tờ của chính mình.
+- `GET /api/admin/providers/{providerId}/documents/{docType}/signed-url`: Admin lấy Signed URL ngắn hạn (`120s`) khi xét duyệt hồ sơ thợ.
+
+### 14.4. Avatar & Tên khách hàng trên Offer của Thợ
+- `IncomingOfferResponse` (dùng bởi `GET /api/providers/incoming-offers`, `GET /api/providers/incoming-offers/{offerId}` và sự kiện WebSocket `OFFER_NEW`) bổ sung `customerName` và `customerAvatarUrl` để hiển thị trực tiếp ảnh đại diện khách hàng trên thẻ yêu cầu cứu hộ mới.
+
+### 14.5. Chuẩn hóa Thời gian UTC & Ngưỡng GPS
+- Toàn bộ timestamp trong DTO REST & WebSocket đều chuẩn hóa theo múi giờ **UTC** (`Instant` serialize chuẩn ISO-8601 có hậu tố `Z`).
+- Ngưỡng GPS mặc định của `ProviderLocation`: `PROVIDER_LOCATION_MAX_AGE=300s` và `PROVIDER_LOCATION_MAX_ACCURACY_M=200` (local dev profile là `1000m`).
+
+### 14.6. WebSocket STOMP (`/ws`) — Chi tiết đối chiếu `WebSocketConfig`
+- **Endpoints**: `/ws` (WebSocket thuần và SockJS fallback), kiểm tra `allowedOrigins` từ `AUTH_CORS_ALLOWED_ORIGINS`.
+- **Heartbeat hai chiều**: `10000ms` gửi / `10000ms` nhận (`wsHeartbeatTaskScheduler`).
+- **Xác thực & Chống rò rỉ**: `StompAuthChannelInterceptor` xác thực JWT ở `CONNECT` (kiểm tra `tokenVersion` & `session_id`), kiểm tra quyền `SUBSCRIBE` theo role/chủ sở hữu, và kiểm soát gửi outbound qua `guardDelivery(message)`.
+- **Các topic chính**:
+  - `/topic/providers/{userId}/offers` (`OFFER_NEW`, `OFFER_EXPIRED`, `OFFER_UNAVAILABLE`)
+  - `/topic/bookings/{bookingId}` (`BOOKING_STATUS_UPDATED`, `QUOTE_CREATED`, `QUOTE_REVISED`, `QUOTE_ACCEPTED`, `QUOTE_ROLLED_BACK`...)
+  - `/topic/bookings/{bookingId}/location` (`PROVIDER_LOCATION_UPDATED`)
+  - `/topic/bookings/{bookingId}/chat` (`CHAT_MESSAGE_CREATED`)
+  - `/topic/customers/{userId}` (`OFFER_ACCEPTED`...)
+  - `/topic/admin/providers` (`PROVIDER_PROFILE_SUBMITTED`...)
+
 
 
