@@ -155,6 +155,12 @@ jobs:
       - name: Make Maven Wrapper executable
         run: chmod +x mvnw
 
+      - name: Generate ephemeral CI JWT_SECRET (Base64)
+        run: |
+          CI_JWT_SECRET="$(openssl rand -base64 64 | tr -d '\n')"
+          echo "::add-mask::${CI_JWT_SECRET}"
+          echo "JWT_SECRET=${CI_JWT_SECRET}" >> "$GITHUB_ENV"
+
       - name: Run integration tests against ephemeral CI Postgres
         env:
           DB_URL: jdbc:postgresql://127.0.0.1:5432/motofix_ci
@@ -163,7 +169,6 @@ jobs:
           AUTH_TEST_DB_URL: jdbc:postgresql://127.0.0.1:5432/motofix_ci
           AUTH_TEST_DB_USERNAME: motofix_ci
           AUTH_TEST_DB_PASSWORD: motofix_ci_password
-          JWT_SECRET: ci-only-non-production-jwt-secret-key-minimum-32-bytes-long
           SUPABASE_URL: https://ci-placeholder.supabase.co
           SUPABASE_KEY: ci-placeholder-key-not-used
           SUPABASE_BUCKET_IMAGES: booking-images
