@@ -74,6 +74,10 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.HEAD, "/health").permitAll()
                         .requestMatchers("/api/auth/reset-password").authenticated()
                         .requestMatchers("/api/auth/**").permitAll()
+                        .requestMatchers(HttpMethod.POST,
+                                "/api/mobile/auth/login",
+                                "/api/mobile/auth/refresh",
+                                "/api/mobile/auth/logout").permitAll()
                         .requestMatchers("/ws/**").permitAll()
                         .requestMatchers(org.springframework.http.HttpMethod.GET, "/api/providers/{providerId}").permitAll()
                         .requestMatchers(org.springframework.http.HttpMethod.GET, "/api/providers/{providerId}/reviews").permitAll()
