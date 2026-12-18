@@ -45,7 +45,10 @@ public class SecurityConfig {
         var cookieEndpoints = List.of(
                 paths.matcher(HttpMethod.POST, "/api/auth/login"),
                 paths.matcher(HttpMethod.POST, "/api/auth/refresh"),
-                paths.matcher(HttpMethod.POST, "/api/auth/logout"));
+                paths.matcher(HttpMethod.POST, "/api/auth/logout"),
+                paths.matcher(HttpMethod.POST, "/api/auth/google"),
+                paths.matcher(HttpMethod.POST, "/api/auth/google/complete"),
+                paths.matcher(HttpMethod.POST, "/api/auth/google/link"));
         http
                 .cors(Customizer.withDefaults())
                 // Credentialed cross-origin requests with this header must pass a CORS preflight.
@@ -77,7 +80,10 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.POST,
                                 "/api/mobile/auth/login",
                                 "/api/mobile/auth/refresh",
-                                "/api/mobile/auth/logout").permitAll()
+                                "/api/mobile/auth/logout",
+                                "/api/mobile/auth/google",
+                                "/api/mobile/auth/google/complete",
+                                "/api/mobile/auth/google/link").permitAll()
                         .requestMatchers("/ws/**").permitAll()
                         .requestMatchers(org.springframework.http.HttpMethod.GET, "/api/providers/{providerId}").permitAll()
                         .requestMatchers(org.springframework.http.HttpMethod.GET, "/api/providers/{providerId}/reviews").permitAll()

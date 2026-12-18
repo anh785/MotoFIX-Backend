@@ -1,10 +1,14 @@
 package com.nhom6.motofix.controller;
 
 import com.nhom6.motofix.dto.request.ForgotPasswordRequest;
+import com.nhom6.motofix.dto.request.GoogleAuthRequest;
+import com.nhom6.motofix.dto.request.GoogleCompleteRegistrationRequest;
+import com.nhom6.motofix.dto.request.GoogleLinkAccountRequest;
 import com.nhom6.motofix.dto.request.LoginRequest;
 import com.nhom6.motofix.dto.request.RegisterRequest;
 import com.nhom6.motofix.dto.request.ResetPasswordRequest;
 import com.nhom6.motofix.dto.request.ResetPasswordWithTokenRequest;
+import com.nhom6.motofix.dto.respond.GoogleAuthResponse;
 import com.nhom6.motofix.dto.respond.LoginResponse;
 import com.nhom6.motofix.dto.respond.MessageResponse;
 import com.nhom6.motofix.dto.respond.RegisterResponse;
@@ -70,6 +74,55 @@ public class AuthController {
             @Valid @RequestBody LoginRequest request
     ) {
         return tokenResponse(authService.login(request));
+    }
+
+    @PostMapping("/google")
+    public ResponseEntity<GoogleAuthResponse> googleAuth(
+            @Valid @RequestBody GoogleAuthRequest request
+    ) {
+        return googleOutcomeResponse(authService.authenticateWithGoogle(request.idToken()));
+    }
+
+    @PostMapping("/google/complete")
+    public ResponseEntity<LoginResponse<LoginResponse.UserInfo>> completeGoogleRegistration(
+            @Valid @RequestBody GoogleCompleteRegistrationRequest request
+    ) {
+        return tokenResponse(authService.completeGoogleRegistration(request));
+    }
+
+    @PostMapping("/google/link")
+    public ResponseEntity<LoginResponse<LoginResponse.UserInfo>> linkGoogleAccount(
+            @Valid @RequestBody GoogleLinkAccountRequest request
+    ) {
+        return tokenResponse(authService.linkGoogleAccount(request));
+    }
+
+    private ResponseEntity<GoogleAuthResponse> googleOutcomeResponse(AuthService.GoogleAuthOutcome outcome) {
+        if (outcome.status() == AuthService.GoogleAuthStatus.AUTHENTICATED && outcome.tokens() != null) {
+            AuthService.Tokens tokens = outcome.tokens();
+            Duration remaining = Duration.between(Instant.now(), tokens.refresh().expiresAt());
+            ResponseCookie cookie = refreshCookie(tokens.refresh().value(),
+                    remaining.isNegative() ? Duration.ZERO : remaining);
+            return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+                    .header(HttpHeaders.SET_COOKIE, cookie.toString())
+                    .body(new GoogleAuthResponse(
+                            outcome.status().name(),
+                            tokens.response().accessToken(),
+                            tokens.response().tokenType(),
+                            tokens.response().user(),
+                            null,
+                            null
+                    ));
+        }
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+                .body(new GoogleAuthResponse(
+                        outcome.status().name(),
+                        null,
+                        null,
+                        null,
+                        outcome.googleProfile(),
+                        outcome.message()
+                ));
     }
 
     @PostMapping("/refresh")

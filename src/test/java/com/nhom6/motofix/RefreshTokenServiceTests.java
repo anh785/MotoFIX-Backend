@@ -17,7 +17,9 @@ import com.nhom6.motofix.repository.BookingOfferRepository;
 import com.nhom6.motofix.repository.BookingRepository;
 import com.nhom6.motofix.repository.ProviderProfileRepository;
 import com.nhom6.motofix.repository.RoleRepository;
+import com.nhom6.motofix.repository.UserPushTokenRepository;
 import com.nhom6.motofix.repository.UserRepository;
+import com.nhom6.motofix.service.GoogleIdTokenVerifier;
 import com.nhom6.motofix.security.JwtService;
 import com.nhom6.motofix.service.AuthService;
 import com.nhom6.motofix.service.AuthSessionService;
@@ -67,7 +69,8 @@ class RefreshTokenServiceTests {
     private final PasswordRecoveryService recovery = new PasswordRecoveryService(users, passwords, sessions, mail,
             Runnable::run, transactions, Base64.getEncoder().encodeToString(new byte[32]));
     private final AuthService auth = new AuthService(mock(UserMapper.class), users, mock(RoleRepository.class),
-            passwords, jwt, bookingGuard, providers, offers, recovery, events, sessions);
+            passwords, jwt, bookingGuard, providers, offers, recovery, events, sessions,
+            mock(GoogleIdTokenVerifier.class), mock(UserPushTokenRepository.class));
 
     @BeforeEach
     void setUp() {
@@ -308,7 +311,8 @@ class RefreshTokenServiceTests {
         user.getRoles().add(provider);
         when(repository.isActive(sessionId, user.getId(), 0)).thenReturn(true);
         var original = jwt.parseAccess(jwt.generateToken(user, sessionId));
-        var userService = new UserService(users, mock(BookingRepository.class), offers, providers, jwt, events);
+        var userService = new UserService(users, mock(BookingRepository.class), offers, providers, jwt, events,
+                mock(UserPushTokenRepository.class));
         var switched = userService.switchRole(original, new SwitchRoleRequest("PROVIDER"));
         var switchedAccess = jwt.parseAccess(switched.token());
         assertEquals("PROVIDER", switchedAccess.role());

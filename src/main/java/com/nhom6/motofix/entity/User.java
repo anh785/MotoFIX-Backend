@@ -30,8 +30,14 @@ public class User {
     @Column(nullable = false, unique = true, length = 20)
     private String phone;
 
-    @Column(name = "password_hash", nullable = false)
+    @Column(name = "password_hash")
     private String passwordHash;
+
+    @Column(name = "google_sub", unique = true, length = 128)
+    private String googleSub;
+
+    @Column(name = "auth_provider", nullable = false, length = 20)
+    private String authProvider = "LOCAL";
 
     @Column(nullable = false, length = 20)
     private String status = "active";

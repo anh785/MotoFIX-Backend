@@ -19,6 +19,7 @@ import com.nhom6.motofix.exception.UnauthorizedException;
 import com.nhom6.motofix.repository.BookingOfferRepository;
 import com.nhom6.motofix.repository.BookingRepository;
 import com.nhom6.motofix.repository.ProviderProfileRepository;
+import com.nhom6.motofix.repository.UserPushTokenRepository;
 import com.nhom6.motofix.repository.UserRepository;
 import com.nhom6.motofix.security.JwtService;
 import lombok.RequiredArgsConstructor;
@@ -60,6 +61,7 @@ public class UserService {
     private final ProviderProfileRepository providerProfileRepository;
     private final JwtService jwtService;
     private final WebSocketSyncService webSocketSyncService;
+    private final UserPushTokenRepository userPushTokenRepository;
 
     /**
      * API 3: Xem thông tin cá nhân của người dùng đang đăng nhập.
@@ -200,6 +202,7 @@ public class UserService {
 
         user.setCurrentRole(targetRole);
         userRepository.save(user);
+        userPushTokenRepository.updateActiveRoleByUserId(user.getId(), targetRole, java.time.Instant.now());
 
         String newToken = jwtService.generateToken(user, access.sessionId());
         log.info("User {} switched currentRole to {}", user.getId(), targetRole);

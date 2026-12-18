@@ -26,5 +26,11 @@ public interface UserRepository extends JpaRepository<User, UUID> {
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("SELECT u FROM User u WHERE u.email = :email")
     Optional<User> findByEmailWithLock(@Param("email") String email);
+
+    Optional<User> findByGoogleSub(String googleSub);
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT u FROM User u WHERE u.googleSub = :googleSub")
+    Optional<User> findByGoogleSubWithLock(@Param("googleSub") String googleSub);
 }
 

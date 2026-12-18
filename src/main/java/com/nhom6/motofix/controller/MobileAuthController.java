@@ -1,9 +1,13 @@
 package com.nhom6.motofix.controller;
 
+import com.nhom6.motofix.dto.request.GoogleAuthRequest;
+import com.nhom6.motofix.dto.request.GoogleCompleteRegistrationRequest;
+import com.nhom6.motofix.dto.request.GoogleLinkAccountRequest;
 import com.nhom6.motofix.dto.request.LoginRequest;
 import com.nhom6.motofix.dto.request.MobileLogoutRequest;
 import com.nhom6.motofix.dto.request.MobileRefreshRequest;
 import com.nhom6.motofix.dto.respond.MessageResponse;
+import com.nhom6.motofix.dto.respond.MobileGoogleAuthResponse;
 import com.nhom6.motofix.dto.respond.MobileLoginResponse;
 import com.nhom6.motofix.exception.ConflictException;
 import com.nhom6.motofix.exception.UnauthorizedException;
@@ -37,6 +41,52 @@ public class MobileAuthController {
         return toMobileResponse(authService.login(request));
     }
 
+    @PostMapping("/google")
+    public ResponseEntity<MobileGoogleAuthResponse> googleAuth(@Valid @RequestBody GoogleAuthRequest request) {
+        AuthService.GoogleAuthOutcome outcome = authService.authenticateWithGoogle(request.idToken());
+        if (outcome.status() == AuthService.GoogleAuthStatus.AUTHENTICATED && outcome.tokens() != null) {
+            AuthService.Tokens tokens = outcome.tokens();
+            return ResponseEntity.ok()
+                    .cacheControl(CacheControl.noStore())
+                    .body(new MobileGoogleAuthResponse(
+                            outcome.status().name(),
+                            tokens.response().accessToken(),
+                            tokens.response().tokenType(),
+                            tokens.refresh().value(),
+                            tokens.refresh().expiresAt(),
+                            tokens.response().user(),
+                            null,
+                            null
+                    ));
+        }
+        return ResponseEntity.ok()
+                .cacheControl(CacheControl.noStore())
+                .body(new MobileGoogleAuthResponse(
+                        outcome.status().name(),
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        outcome.googleProfile(),
+                        outcome.message()
+                ));
+    }
+
+    @PostMapping("/google/complete")
+    public ResponseEntity<MobileLoginResponse> completeGoogleRegistration(
+            @Valid @RequestBody GoogleCompleteRegistrationRequest request
+    ) {
+        return toMobileResponse(authService.completeGoogleRegistration(request));
+    }
+
+    @PostMapping("/google/link")
+    public ResponseEntity<MobileLoginResponse> linkGoogleAccount(
+            @Valid @RequestBody GoogleLinkAccountRequest request
+    ) {
+        return toMobileResponse(authService.linkGoogleAccount(request));
+    }
+
     @PostMapping("/refresh")
     public ResponseEntity<MobileLoginResponse> refresh(@Valid @RequestBody MobileRefreshRequest request) {
         AuthService.RefreshResult result = authService.refresh(request.refreshToken());
@@ -55,7 +105,10 @@ public class MobileAuthController {
         JwtService.Access access = authentication != null && authentication.getDetails() instanceof JwtService.Access jwt
                 ? jwt : null;
         String refreshToken = request != null ? request.refreshToken() : null;
-        MessageResponse result = authService.logout(access, refreshToken);
+        String expoPushToken = request != null ? request.expoPushToken() : null;
+        MessageResponse result = (expoPushToken != null && !expoPushToken.isBlank())
+                ? authService.logout(access, refreshToken, expoPushToken)
+                : authService.logout(access, refreshToken);
         return ResponseEntity.ok()
                 .cacheControl(CacheControl.noStore())
                 .body(result);

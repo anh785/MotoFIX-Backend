@@ -173,11 +173,14 @@ public class PasswordRecoveryService {
         if (!request.newPassword().equals(request.confirmPassword())) {
             return "New password and confirmation password do not match";
         }
-        if (passwords.matches(request.newPassword(), user.getPasswordHash())) {
+        if (user.getPasswordHash() != null && passwords.matches(request.newPassword(), user.getPasswordHash())) {
             return "New password must not be the same as the current password";
         }
 
         user.setPasswordHash(passwords.encode(request.newPassword()));
+        if (user.getGoogleSub() != null) {
+            user.setAuthProvider("LOCAL_GOOGLE");
+        }
         user.setPasswordResetToken(null);
         user.setPasswordResetTokenExpiry(null);
         sessions.invalidateAll(user);
