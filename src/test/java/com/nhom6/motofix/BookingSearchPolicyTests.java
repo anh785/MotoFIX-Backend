@@ -16,32 +16,79 @@ import static org.mockito.Mockito.*;
 
 class BookingSearchPolicyTests {
     @Test
-    void exactWaitBoundaryAndAvailabilityAreIndependentOfPendingTtl() {
+    void exactFiveMinuteWaitBoundaryWhenFiveOrMoreProvidersAndBlockedByAccepted() {
         BookingOfferRepository repository = mock(BookingOfferRepository.class);
         BookingSearchPolicy policy = new BookingSearchPolicy(repository);
-        ReflectionTestUtils.setField(policy, "searchWait", Duration.ofMinutes(15));
+        ReflectionTestUtils.setField(policy, "searchWait", Duration.ofMinutes(5));
+        ReflectionTestUtils.setField(policy, "instantExpandThreshold", 5);
         Instant start = Instant.parse("2026-12-01T00:00:00Z");
-        Booking b = new Booking(); b.setId(UUID.randomUUID());
+        Booking b = new Booking();
+        b.setId(UUID.randomUUID());
         b.setLastSearchAt(start);
-        policy.setClock(Clock.fixed(start.plusSeconds(899), ZoneOffset.UTC));
-        assertFalse(policy.canSearchAgain(b)); verifyNoInteractions(repository);
-        policy.setClock(Clock.fixed(start.plusSeconds(900), ZoneOffset.UTC));
+        b.setLastSearchCandidatesCount(5);
+
+        policy.setClock(Clock.fixed(start.plusSeconds(299), ZoneOffset.UTC));
+        assertFalse(policy.canSearchAgain(b));
+        verifyNoInteractions(repository);
+
+        policy.setClock(Clock.fixed(start.plusSeconds(300), ZoneOffset.UTC));
         assertTrue(policy.canSearchAgain(b));
+
         when(repository.hasSelectableAcceptedOffers(b.getId(), UserService.ACTIVE_PROVIDER_STATUSES,
                 UserService.ACTIVE_CUSTOMER_STATUSES)).thenReturn(true);
         assertFalse(policy.canSearchAgain(b));
-        b.setSearchRound(3); assertNull(policy.nextSearchAvailableAt(b)); assertFalse(policy.canSearchAgain(b));
-        b.setSearchRound(2); b.setStatus(BookingStatus.CANCELLED); assertFalse(policy.canSearchAgain(b));
-        b.setStatus(BookingStatus.SEARCHING); b.setLastSearchAt(null); assertFalse(policy.canSearchAgain(b));
-        assertEquals(3d, policy.radiusKm(1)); assertEquals(6d, policy.radiusKm(2)); assertEquals(10d, policy.radiusKm(3));
+
+        b.setSearchRound(3);
+        assertNull(policy.nextSearchAvailableAt(b));
+        assertFalse(policy.canSearchAgain(b));
+
+        b.setSearchRound(2);
+        b.setStatus(BookingStatus.CANCELLED);
+        assertFalse(policy.canSearchAgain(b));
+
+        b.setStatus(BookingStatus.SEARCHING);
+        b.setLastSearchAt(null);
+        assertFalse(policy.canSearchAgain(b));
+
+        assertEquals(3d, policy.radiusKm(1));
+        assertEquals(6d, policy.radiusKm(2));
+        assertEquals(10d, policy.radiusKm(3));
         assertThrows(IllegalArgumentException.class, () -> policy.radiusKm(4));
     }
 
     @Test
-    void waitDurationComesFromConfiguration() {
+    void underFiveProvidersAllowsImmediateExpansionUnlessAcceptedOfferExists() {
+        BookingOfferRepository repository = mock(BookingOfferRepository.class);
+        BookingSearchPolicy policy = new BookingSearchPolicy(repository);
+        ReflectionTestUtils.setField(policy, "searchWait", Duration.ofMinutes(5));
+        ReflectionTestUtils.setField(policy, "instantExpandThreshold", 5);
+        Instant start = Instant.parse("2026-12-01T00:00:00Z");
+        policy.setClock(Clock.fixed(start, ZoneOffset.UTC));
+
+        for (int count : new int[]{0, 1, 4}) {
+            Booking b = new Booking();
+            b.setId(UUID.randomUUID());
+            b.setLastSearchAt(start);
+            b.setLastSearchCandidatesCount(count);
+            assertEquals(start, policy.nextSearchAvailableAt(b));
+            assertTrue(policy.canSearchAgain(b));
+        }
+
+        Booking blocked = new Booking();
+        blocked.setId(UUID.randomUUID());
+        blocked.setLastSearchAt(start);
+        blocked.setLastSearchCandidatesCount(2);
+        when(repository.hasSelectableAcceptedOffers(blocked.getId(), UserService.ACTIVE_PROVIDER_STATUSES,
+                UserService.ACTIVE_CUSTOMER_STATUSES)).thenReturn(true);
+        assertFalse(policy.canSearchAgain(blocked));
+    }
+
+    @Test
+    void waitDurationComesFromConfigurationAndNullCandidatesUsesWait() {
         BookingSearchPolicy policy = new BookingSearchPolicy(mock(BookingOfferRepository.class));
         ReflectionTestUtils.setField(policy, "searchWait", Duration.ofMinutes(7));
-        Booking booking = new Booking(); booking.setLastSearchAt(Instant.parse("2026-12-01T07:00:00Z"));
+        Booking booking = new Booking();
+        booking.setLastSearchAt(Instant.parse("2026-12-01T07:00:00Z"));
         assertEquals(booking.getLastSearchAt().plus(Duration.ofMinutes(7)), policy.nextSearchAvailableAt(booking));
     }
 }

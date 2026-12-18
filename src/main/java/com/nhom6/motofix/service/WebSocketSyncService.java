@@ -39,9 +39,17 @@ public class WebSocketSyncService {
 
     private void notifySearchAvailability(Booking booking, boolean canSearchAgain) {
         if (booking.getStatus() != com.nhom6.motofix.enums.BookingStatus.SEARCHING) return;
-        SearchAvailabilityResponse data = new SearchAvailabilityResponse(searchPolicy.round(booking),
-                searchPolicy.radiusKm(booking), booking.getLastSearchAt(),
-                searchPolicy.nextSearchAvailableAt(booking), canSearchAgain);
+        int round = searchPolicy.round(booking);
+        double radiusKm = searchPolicy.radiusKm(booking);
+        SearchAvailabilityResponse data = new SearchAvailabilityResponse(
+                round,
+                radiusKm,
+                round,
+                radiusKm,
+                booking.getLastSearchAt(),
+                searchPolicy.nextSearchAvailableAt(booking),
+                canSearchAgain,
+                booking.getLastSearchCandidatesCount());
         eventPublisher.publishEvent(new BookingSyncApplicationEvent("/topic/bookings/" + booking.getId(),
                 SyncEventPayload.of(SyncEventType.SEARCH_ROUND_UPDATED, booking.getId(), booking.getStatus(),
                         null, null, "Điều kiện tìm kiếm đã được cập nhật", data,
@@ -306,14 +314,17 @@ public class WebSocketSyncService {
     public void notifyChatMessage(Booking booking, com.nhom6.motofix.dto.respond.ChatMessageResponse chatMessage) {
         if (booking == null || chatMessage == null) return;
         String dest = "/topic/bookings/" + booking.getId() + "/chat";
+        String preview = (chatMessage.message() != null && !chatMessage.message().isBlank())
+                ? chatMessage.message()
+                : (chatMessage.mediaType() == com.nhom6.motofix.enums.MediaType.VIDEO ? "[Video]" : "[Hình ảnh]");
         SyncEventPayload payload = SyncEventPayload.of(
                 SyncEventType.CHAT_MESSAGE,
                 booking.getId(),
                 booking.getStatus(),
                 null,
                 chatMessage.senderId(),
-                chatMessage.message(),
-                chatMessage,
+                preview,
+                chatMessage.withoutSignedUrl(),
                 "/api/bookings/" + booking.getId() + "/messages"
         );
         eventPublisher.publishEvent(new BookingSyncApplicationEvent(dest, payload));

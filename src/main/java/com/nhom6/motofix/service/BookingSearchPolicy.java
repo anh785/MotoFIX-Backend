@@ -17,13 +17,25 @@ import java.time.Instant;
 public class BookingSearchPolicy {
     private final BookingOfferRepository offerRepository;
 
-    @Value("${booking.search-wait}")
-    private Duration searchWait;
+    @Value("${booking.search-wait:5m}")
+    private Duration searchWait = Duration.ofMinutes(5);
+
+    @Value("${booking.search-instant-threshold:5}")
+    private int instantExpandThreshold = 5;
+
     private Clock clock = Clock.systemDefaultZone();
 
     @Autowired(required = false)
     public void setClock(Clock clock) {
         this.clock = clock;
+    }
+
+    public Duration getSearchWait() {
+        return searchWait;
+    }
+
+    public int getInstantExpandThreshold() {
+        return instantExpandThreshold;
     }
 
     public int round(Booking booking) {
@@ -43,9 +55,20 @@ public class BookingSearchPolicy {
         };
     }
 
+    public boolean isInstantExpandEligible(Booking booking) {
+        return booking != null
+                && booking.getLastSearchCandidatesCount() != null
+                && booking.getLastSearchCandidatesCount() < instantExpandThreshold;
+    }
+
     public Instant nextSearchAvailableAt(Booking booking) {
-        return round(booking) >= 3 || booking.getLastSearchAt() == null
-                ? null : booking.getLastSearchAt().plus(searchWait);
+        if (round(booking) >= 3 || booking.getLastSearchAt() == null) {
+            return null;
+        }
+        if (isInstantExpandEligible(booking)) {
+            return booking.getLastSearchAt();
+        }
+        return booking.getLastSearchAt().plus(searchWait);
     }
 
     public boolean canSearchAgain(Booking booking) {

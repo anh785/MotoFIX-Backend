@@ -47,6 +47,9 @@ public class Booking {
     @Column(name = "last_search_at")
     private Instant lastSearchAt;
 
+    @Column(name = "last_search_candidates_count")
+    private Integer lastSearchCandidatesCount;
+
     @Column(nullable = false)
     private Double latitude;
 

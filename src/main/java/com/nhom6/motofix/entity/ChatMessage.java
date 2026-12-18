@@ -1,6 +1,7 @@
 package com.nhom6.motofix.entity;
 
 import com.nhom6.motofix.config.UtcInstantAttributeConverter;
+import com.nhom6.motofix.enums.MediaType;
 import jakarta.persistence.*;
 import lombok.AllArgsConstructor;
 import lombok.Getter;
@@ -31,8 +32,21 @@ public class ChatMessage {
     @JoinColumn(name = "sender_id", nullable = false)
     private User sender;
 
-    @Column(nullable = false, columnDefinition = "TEXT")
+    @Column(columnDefinition = "TEXT")
     private String message;
+
+    @Column(name = "media_path", length = 500)
+    private String mediaPath;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "media_type", length = 16)
+    private MediaType mediaType;
+
+    @Column(name = "media_mime_type", length = 100)
+    private String mediaMimeType;
+
+    @Column(name = "media_size_bytes")
+    private Long mediaSizeBytes;
 
     @Convert(converter = UtcInstantAttributeConverter.class)
     @Column(name = "created_at", nullable = false)

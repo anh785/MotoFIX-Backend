@@ -1,5 +1,6 @@
 package com.nhom6.motofix.service;
 
+import com.nhom6.motofix.dto.respond.UploadChatMediaResponse;
 import com.nhom6.motofix.dto.respond.UploadMediaResponse;
 import com.nhom6.motofix.dto.respond.UploadProviderDocumentResponse;
 import com.nhom6.motofix.exception.BadRequestException;
@@ -42,6 +43,9 @@ public class SupabaseStorageService {
 
     @Value("${spring.supabase.bucket-provider-documents:provider-documents}")
     private String providerDocumentsBucket;
+
+    @Value("${spring.supabase.bucket-chat-media:chat-media}")
+    private String chatMediaBucket;
 
     private final RestClient restClient = createRestClient();
 
@@ -172,24 +176,151 @@ public class SupabaseStorageService {
     }
 
     public String createProviderDocumentSignedUrl(String storedPath, int expiresInSeconds) {
+        return createBucketSignedUrl(providerDocumentsBucket, storedPath, expiresInSeconds, "Invalid private document path");
+    }
+
+    public UploadChatMediaResponse uploadChatMedia(UUID bookingId, MultipartFile file) throws IOException {
+        if (bookingId == null) {
+            throw new BadRequestException("Booking ID is required");
+        }
+        if (file == null || file.isEmpty()) {
+            throw new BadRequestException("File is empty");
+        }
+
+        String contentType = file.getContentType() != null ? file.getContentType().toLowerCase() : "";
+        String extension = getFileExtension(file.getOriginalFilename());
+
+        if (isAllowedImageMime(contentType)) {
+            if (file.getSize() > MAX_IMAGE_SIZE) {
+                throw new BadRequestException("Ảnh vượt quá giới hạn 5 MB.");
+            }
+            MediaType mediaType;
+            try {
+                mediaType = getImageMediaType(extension);
+            } catch (IllegalArgumentException ex) {
+                throw new BadRequestException("Chỉ hỗ trợ ảnh JPG, PNG hoặc WebP.");
+            }
+            byte[] bytes = file.getBytes();
+            if (!matchesImageMagicBytes(bytes, extension)) {
+                throw new BadRequestException("Nội dung tệp ảnh không khớp định dạng JPG, PNG hoặc WebP.");
+            }
+            String relativePath = bookingId + "/" + UUID.randomUUID() + extension;
+            uploadPrivateBytes(chatMediaBucket, relativePath, mediaType, bytes);
+            return new UploadChatMediaResponse(
+                    chatMediaBucket + "/" + relativePath,
+                    com.nhom6.motofix.enums.MediaType.IMAGE,
+                    mediaType.toString(),
+                    file.getSize()
+            );
+        }
+
+        if (isAllowedVideoMime(contentType)) {
+            if (file.getSize() > MAX_VIDEO_SIZE) {
+                throw new BadRequestException("Video vượt quá giới hạn 50 MB.");
+            }
+            MediaType mediaType;
+            try {
+                mediaType = getVideoMediaType(extension);
+            } catch (IllegalArgumentException ex) {
+                throw new BadRequestException("Chỉ hỗ trợ video MP4, MOV hoặc WebM.");
+            }
+            byte[] header = new byte[16];
+            int readBytes;
+            try (var is = file.getInputStream()) {
+                readBytes = is.read(header);
+            }
+            if (readBytes < 8 || !matchesVideoMagicBytes(header, readBytes, extension)) {
+                throw new BadRequestException("Nội dung tệp video không khớp định dạng MP4, MOV hoặc WebM.");
+            }
+            String relativePath = bookingId + "/" + UUID.randomUUID() + extension;
+            String uploadUrl = String.format("%s/storage/v1/object/%s/%s", supabaseUrl, chatMediaBucket, relativePath);
+            restClient.post()
+                    .uri(uploadUrl)
+                    .header(HttpHeaders.AUTHORIZATION, "Bearer " + supabaseKey)
+                    .header("apikey", supabaseKey)
+                    .contentType(mediaType)
+                    .contentLength(file.getSize())
+                    .body(file.getResource())
+                    .retrieve()
+                    .toBodilessEntity();
+            return new UploadChatMediaResponse(
+                    chatMediaBucket + "/" + relativePath,
+                    com.nhom6.motofix.enums.MediaType.VIDEO,
+                    mediaType.toString(),
+                    file.getSize()
+            );
+        }
+
+        throw new BadRequestException("Chỉ hỗ trợ ảnh (JPG, PNG, WebP tối đa 5 MB) hoặc video (MP4, MOV, WebM tối đa 50 MB).");
+    }
+
+    public void validateChatMediaPathForBooking(
+            UUID bookingId,
+            String storedPath,
+            com.nhom6.motofix.enums.MediaType mediaType
+    ) {
+        if (bookingId == null || mediaType == null || storedPath == null || storedPath.isBlank()) {
+            throw new BadRequestException("Thiếu thông tin tệp đính kèm.");
+        }
+        String prefix = chatMediaBucket + "/" + bookingId + "/";
+        if (!storedPath.startsWith(prefix)
+                || storedPath.contains("..")
+                || storedPath.contains("\\")
+                || storedPath.contains("?")
+                || storedPath.contains("#")) {
+            throw new BadRequestException("Đường dẫn tệp đính kèm không hợp lệ cho đơn cứu hộ này.");
+        }
+        String fileName = storedPath.substring(prefix.length());
+        if (fileName.isBlank() || fileName.contains("/")) {
+            throw new BadRequestException("Tên tệp đính kèm không hợp lệ.");
+        }
+        String extension = getFileExtension(fileName);
+        try {
+            if (mediaType == com.nhom6.motofix.enums.MediaType.IMAGE) {
+                getImageMediaType(extension);
+            } else {
+                getVideoMediaType(extension);
+            }
+        } catch (IllegalArgumentException ex) {
+            throw new BadRequestException("Định dạng tệp không khớp loại media đã chọn.");
+        }
+    }
+
+    public String createChatMediaSignedUrl(String storedPath, int expiresInSeconds) {
+        return createBucketSignedUrl(chatMediaBucket, storedPath, expiresInSeconds, "Invalid chat media path");
+    }
+
+    private void uploadPrivateBytes(String bucket, String relativePath, MediaType mediaType, byte[] bytes) {
+        String uploadUrl = String.format("%s/storage/v1/object/%s/%s", supabaseUrl, bucket, relativePath);
+        restClient.post()
+                .uri(uploadUrl)
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + supabaseKey)
+                .header("apikey", supabaseKey)
+                .contentType(mediaType)
+                .body(bytes)
+                .retrieve()
+                .toBodilessEntity();
+    }
+
+    private String createBucketSignedUrl(String bucket, String storedPath, int expiresInSeconds, String invalidMessage) {
         if (storedPath == null || storedPath.isBlank()) {
             throw new BadRequestException("Document path is missing");
         }
-        String prefix = providerDocumentsBucket + "/";
+        String prefix = bucket + "/";
         if (!storedPath.startsWith(prefix) || storedPath.contains("..") || storedPath.contains("\\")
                 || storedPath.contains("?") || storedPath.contains("#")) {
-            throw new BadRequestException("Invalid private document path");
+            throw new BadRequestException(invalidMessage);
         }
         String relativePath = storedPath.substring(prefix.length());
         if (relativePath.isBlank() || relativePath.startsWith("/")) {
-            throw new BadRequestException("Invalid private document path");
+            throw new BadRequestException(invalidMessage);
         }
 
         int ttl = Math.max(30, Math.min(expiresInSeconds, 600));
         String signEndpoint = String.format(
                 "%s/storage/v1/object/sign/%s/%s",
                 supabaseUrl,
-                providerDocumentsBucket,
+                bucket,
                 relativePath
         );
 
@@ -223,6 +354,29 @@ public class SupabaseStorageService {
                 || lower.equals("image/jpg")
                 || lower.equals("image/png")
                 || lower.equals("image/webp");
+    }
+
+    private boolean isAllowedVideoMime(String contentType) {
+        String lower = contentType.toLowerCase();
+        return lower.equals("video/mp4")
+                || lower.equals("video/quicktime")
+                || lower.equals("video/webm");
+    }
+
+    private boolean matchesVideoMagicBytes(byte[] header, int len, String extension) {
+        if (header == null || len < 8) return false;
+        return switch (extension) {
+            case ".mp4", ".mov" -> {
+                String boxType = new String(header, 4, 4, StandardCharsets.US_ASCII);
+                yield "ftyp".equals(boxType) || "moov".equals(boxType) || "mdat".equals(boxType)
+                        || "wide".equals(boxType) || "free".equals(boxType);
+            }
+            case ".webm" -> (header[0] & 0xFF) == 0x1A
+                    && (header[1] & 0xFF) == 0x45
+                    && (header[2] & 0xFF) == 0xDF
+                    && (header[3] & 0xFF) == 0xA3;
+            default -> false;
+        };
     }
 
     private boolean matchesImageMagicBytes(byte[] bytes, String extension) {

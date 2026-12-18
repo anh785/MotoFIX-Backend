@@ -397,13 +397,15 @@ class OfferAndSearchWorkflowTests {
     }
 
     @Test
-    @DisplayName("BE04-06: Tìm lại đa lượt 3 km -> 6 km -> 10 km, chờ đủ 15 phút mỗi lượt")
+    @DisplayName("BE04-06: Tìm lại đa lượt 3 km -> 6 km -> 10 km, chờ đủ 5 phút khi >= 5 thợ")
     void testSearchRounds_ProgressionAndLimits() throws Exception {
         // Đặt điểm cứu hộ ở xa (Thủ Đức: 10.8500, 106.7500)
         // Provider 1 ở Q1 (cách ~11 km) nằm ngoài bán kính tối đa 10 km
         // Provider 2 ở Bình Thạnh (cách ~7 km) nằm trong 10 km
         // Provider 3 ở Thủ Đức (cách ~1 km)
         Booking b = createSearchingBooking(customer1, 10.8500, 106.7500);
+        b.setLastSearchCandidatesCount(5);
+        b = bookingRepository.save(b);
 
         // 1. Chưa đủ thời gian chờ -> 409 Conflict, bất kể còn PENDING hay không.
         BookingOffer pendingOffer = new BookingOffer();
@@ -422,7 +424,7 @@ class OfferAndSearchWorkflowTests {
         // Giả lập offer hết hạn (EXPIRED)
         pendingOffer.setStatus(OfferStatus.EXPIRED);
         bookingOfferRepository.save(pendingOffer);
-        b.setLastSearchAt(Instant.now().minus(Duration.ofMinutes(16)));
+        b.setLastSearchAt(Instant.now().minus(Duration.ofMinutes(6)));
         bookingRepository.save(b);
 
         // 2. Chống gửi lặp lượt: client gửi expectedRound không khớp -> 400 Bad Request
@@ -448,7 +450,7 @@ class OfferAndSearchWorkflowTests {
         bookingOfferRepository.expireAllOffersForBooking(b.getId(), OfferStatus.EXPIRED, List.of(OfferStatus.PENDING));
 
         bRound2 = bookingRepository.findById(b.getId()).orElseThrow();
-        bRound2.setLastSearchAt(Instant.now().minus(Duration.ofMinutes(16)));
+        bRound2.setLastSearchAt(Instant.now().minus(Duration.ofMinutes(6)));
         bookingRepository.save(bRound2);
 
         mockMvc.perform(post("/api/bookings/" + b.getId() + "/search-rounds")
@@ -484,7 +486,7 @@ class OfferAndSearchWorkflowTests {
         ProviderProfile provB = createProvider(provUserB, "Tiệm Expired", testLat + 0.01, testLng + 0.01, 10.0f);
 
         Booking b = createSearchingBooking(customer1, testLat, testLng);
-        b.setLastSearchAt(Instant.now().minus(Duration.ofMinutes(16)));
+        b.setLastSearchAt(Instant.now().minus(Duration.ofMinutes(6)));
         bookingRepository.save(b);
 
         // Thợ A từ chối (DECLINED)

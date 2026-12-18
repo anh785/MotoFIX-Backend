@@ -166,6 +166,8 @@ public class BookingService {
             var saved = bookingRepository.save(booking);
 
             List<BookingOffer> savedOffers = dispatchVerifiedOffers(saved, candidates, verifiedCandidates, round1RadiusM);
+            saved.setLastSearchCandidatesCount(savedOffers.size());
+            saved = bookingRepository.save(saved);
             webSocketSyncService.notifyBookingStatusChanged(saved, SyncEventType.BOOKING_STATUS_CHANGED, user, "Đang tìm kiếm thợ cứu hộ gần bạn", null);
 
             Booking responseBooking = bookingRepository.findByIdWithDetails(saved.getId()).orElse(saved);
@@ -428,6 +430,8 @@ public class BookingService {
             bookingRepository.save(booking);
 
             List<BookingOffer> newOffers = dispatchVerifiedOffers(booking, candidates, verifiedCandidates, radiusM);
+            booking.setLastSearchCandidatesCount(newOffers.size());
+            bookingRepository.save(booking);
 
             int totalProviders = (int) bookingOfferRepository.countDistinctProvidersByBookingId(bookingId);
 
@@ -440,7 +444,7 @@ public class BookingService {
 
             SearchRoundResponse response = new SearchRoundResponse(nextRound, radiusKm, newOffers.size(), totalProviders,
                     message, nextRound, radiusKm, booking.getLastSearchAt(), searchPolicy.nextSearchAvailableAt(booking),
-                    searchPolicy.canSearchAgain(booking));
+                    searchPolicy.canSearchAgain(booking), newOffers.size());
             webSocketSyncService.notifySearchRoundUpdated(booking, response, user);
 
             return response;

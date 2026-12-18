@@ -30,6 +30,7 @@ public abstract class BookingMapper {
     @Mapping(target = "paymentMethod", ignore = true)
     @Mapping(target = "searchRound", ignore = true)
     @Mapping(target = "lastSearchAt", ignore = true)
+    @Mapping(target = "lastSearchCandidatesCount", ignore = true)
     @Mapping(target = "completedAt", ignore = true)
     @Mapping(target = "review", ignore = true)
     public abstract Booking toBooking(CreateBookingRequest request);
@@ -45,6 +46,7 @@ public abstract class BookingMapper {
     @Mapping(target = "searchRadiusKm", expression = "java(searchPolicy.radiusKm(booking))")
     @Mapping(target = "nextSearchAvailableAt", expression = "java(searchPolicy.nextSearchAvailableAt(booking))")
     @Mapping(target = "canSearchAgain", expression = "java(searchPolicy.canSearchAgain(booking))")
+    @Mapping(target = "currentRoundCandidatesCount", source = "lastSearchCandidatesCount")
     public abstract BookingResponse toBookingResponse(Booking booking);
 
     public BookingResponse toBookingResponse(Booking booking, Integer totalProviders) {
@@ -77,7 +79,8 @@ public abstract class BookingMapper {
                 base.searchRadiusKm(),
                 base.lastSearchAt(),
                 base.nextSearchAvailableAt(),
-                base.canSearchAgain()
+                base.canSearchAgain(),
+                base.currentRoundCandidatesCount()
         );
     }
 

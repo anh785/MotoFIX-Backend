@@ -134,7 +134,8 @@ class BookingSearchTask2Tests {
         b.setCustomer(customer); b.setLatitude(LAT); b.setLongitude(LNG);
         b.setAddress("Task 2"); b.setVehicleBrand("Honda"); b.setVehicleModel("Wave");
         b.setProblemDescription("Task 2"); b.setSearchRound(1);
-        b.setLastSearchAt(Instant.now().minus(Duration.ofMinutes(waited ? 16 : 0)));
+        b.setLastSearchCandidatesCount(5);
+        b.setLastSearchAt(Instant.now().minus(Duration.ofMinutes(waited ? 6 : 0)));
         b = bookingRepository.save(b); bookingIds.add(b.getId());
         return b;
     }
@@ -155,7 +156,7 @@ class BookingSearchTask2Tests {
 
     private void waitAgain(UUID id) {
         Booking b = bookingRepository.findById(id).orElseThrow();
-        b.setLastSearchAt(Instant.now().minus(Duration.ofMinutes(16))); bookingRepository.save(b);
+        b.setLastSearchAt(Instant.now().minus(Duration.ofMinutes(6))); bookingRepository.save(b);
     }
 
     private void sameDatabaseTime(Instant expected, Instant actual) {
@@ -177,16 +178,20 @@ class BookingSearchTask2Tests {
                 "Task 2", "Honda", "Wave", null), customer.getId());
         bookingIds.add(initial.id());
         assertEquals(3d, initial.searchRadiusKm()); assertEquals(1, initial.totalProviders());
+        assertEquals(1, initial.currentRoundCandidatesCount());
         assertNotNull(initial.lastSearchAt());
-        assertEquals(initial.lastSearchAt().plus(Duration.ofMinutes(15)), initial.nextSearchAvailableAt());
-        assertFalse(initial.canSearchAgain());
+        // < 5 providers in round 1 -> instant expansion allowed
+        assertEquals(initial.lastSearchAt(), initial.nextSearchAvailableAt());
+        assertTrue(initial.canSearchAgain());
         Booking b = bookingRepository.findById(initial.id()).orElseThrow();
         assertEquals(near.getId(), offerRepository.findByBookingId(b.getId()).get(0).getProvider().getId());
-        waitAgain(b.getId());
+
         SearchRoundResponse second = expand(b, customer);
         assertEquals(6d, second.searchRadiusKm()); assertEquals(2, second.totalProviders());
+        assertEquals(2, second.currentRoundCandidatesCount());
+        assertTrue(second.canSearchAgain());
         assertTrue(offerRepository.findByBookingId(b.getId()).stream().anyMatch(o -> middle.getId().equals(o.getProvider().getId())));
-        waitAgain(b.getId());
+
         SearchRoundResponse third = expand(b, customer);
         assertEquals(10d, third.searchRadiusKm()); assertEquals(3, third.totalProviders());
         assertTrue(offerRepository.findByBookingId(b.getId()).stream().anyMatch(o -> far.getId().equals(o.getProvider().getId())));
@@ -208,16 +213,47 @@ class BookingSearchTask2Tests {
     }
 
     @Test
-    void noProvidersOrAllDeclinedStillMustWait() {
+    void fiveOrMoreProvidersEnforcesFiveMinuteWait() {
+        for (int i = 0; i < 5; i++) {
+            provider(1.0 + i * 0.1);
+        }
+        User customer = user("CUSTOMER");
+        BookingResponse initial = bookings.createBooking(new CreateBookingRequest("Task 2", null, LAT, LNG,
+                "Task 2", "Honda", "Wave", null), customer.getId());
+        bookingIds.add(initial.id());
+        assertEquals(5, initial.currentRoundCandidatesCount());
+        assertEquals(5, initial.totalProviders());
+        assertEquals(initial.lastSearchAt().plus(Duration.ofMinutes(5)), initial.nextSearchAvailableAt());
+        assertFalse(initial.canSearchAgain());
+
+        Booking b = bookingRepository.findById(initial.id()).orElseThrow();
+        assertThrows(ConflictException.class, () -> expand(b, customer));
+
+        waitAgain(b.getId());
+        SearchRoundResponse second = expand(b, customer);
+        assertEquals(2, second.searchRound());
+        assertEquals(6d, second.searchRadiusKm());
+    }
+
+    @Test
+    void fewProvidersOrAllDeclinedAllowsImmediateExpandWithoutReinvitingDeclined() {
         User c = user("CUSTOMER"); Booking b = booking(c, false);
         assertThrows(ConflictException.class, () -> expand(b, c));
-        offer(b, provider(1), OfferStatus.DECLINED, true);
-        assertThrows(ConflictException.class, () -> expand(b, c));
-        waitAgain(b.getId());
-        SearchRoundResponse second = expand(b, c);
-        assertEquals(0, second.candidatesCount()); assertNotNull(second.lastSearchAt());
-        assertThrows(ConflictException.class, () -> expand(b, c));
-        sameDatabaseTime(second.lastSearchAt(), bookingRepository.findById(b.getId()).orElseThrow().getLastSearchAt());
+
+        // Simulate round 1 had < 5 candidates (e.g., 1 declined)
+        b.setLastSearchCandidatesCount(1);
+        Booking saved = bookingRepository.save(b);
+        offer(saved, provider(1), OfferStatus.DECLINED, true);
+        SearchRoundResponse second = expand(saved, c);
+        assertEquals(0, second.candidatesCount());
+        assertNotNull(second.lastSearchAt());
+        assertTrue(second.canSearchAgain());
+        sameDatabaseTime(second.lastSearchAt(), bookingRepository.findById(saved.getId()).orElseThrow().getLastSearchAt());
+
+        SearchRoundResponse third = expand(saved, c);
+        assertEquals(3, third.searchRound());
+        assertFalse(third.canSearchAgain());
+        assertThrows(BadRequestException.class, () -> expand(saved, c));
     }
 
     @Test

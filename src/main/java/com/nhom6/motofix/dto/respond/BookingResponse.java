@@ -35,8 +35,23 @@ public record BookingResponse(
         Double searchRadiusKm,
         Instant lastSearchAt,
         Instant nextSearchAvailableAt,
-        Boolean canSearchAgain
+        Boolean canSearchAgain,
+        Integer currentRoundCandidatesCount
 ) {
+    public BookingResponse(UUID id, BookingStatus status, String problemDescription, String address,
+                           Double latitude, Double longitude, String vehicleBrand, String vehicleModel,
+                           String vehicleLicensePlate, List<UploadMediaResponse> media, Instant createdAt,
+                           Instant updatedAt, Instant completedAt, Instant reviewDeadline,
+                           Boolean isReviewed, UUID customerId, UUID providerId, PaymentMethod paymentMethod,
+                           BigDecimal totalAmount, Integer searchRound, Integer totalProviders,
+                           Double searchRadiusKm, Instant lastSearchAt,
+                           Instant nextSearchAvailableAt, Boolean canSearchAgain) {
+        this(id, status, problemDescription, address, latitude, longitude, vehicleBrand, vehicleModel,
+                vehicleLicensePlate, media, createdAt, updatedAt, completedAt, reviewDeadline, isReviewed,
+                customerId, providerId, paymentMethod, totalAmount, searchRound, totalProviders,
+                searchRadiusKm, lastSearchAt, nextSearchAvailableAt, canSearchAgain, null);
+    }
+
     public BookingResponse(UUID id, BookingStatus status, String problemDescription, String address,
                            Double latitude, Double longitude, String vehicleBrand, String vehicleModel,
                            String vehicleLicensePlate, List<UploadMediaResponse> media, Instant createdAt,
