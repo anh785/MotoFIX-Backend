@@ -286,6 +286,21 @@ public class SupabaseStorageService {
         }
     }
 
+    public void assertChatMediaExistsForBooking(
+            UUID bookingId,
+            String storedPath,
+            com.nhom6.motofix.enums.MediaType mediaType
+    ) {
+        validateChatMediaPathForBooking(bookingId, storedPath, mediaType);
+        try {
+            createChatMediaSignedUrl(storedPath, 60);
+        } catch (BadRequestException ex) {
+            throw ex;
+        } catch (RuntimeException ex) {
+            throw new BadRequestException("Tệp đính kèm không tồn tại trên hệ thống lưu trữ hoặc chưa được tải lên hợp lệ.");
+        }
+    }
+
     public String createChatMediaSignedUrl(String storedPath, int expiresInSeconds) {
         return createBucketSignedUrl(chatMediaBucket, storedPath, expiresInSeconds, "Invalid chat media path");
     }

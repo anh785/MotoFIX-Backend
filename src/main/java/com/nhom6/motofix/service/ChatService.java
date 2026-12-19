@@ -122,7 +122,7 @@ public class ChatService {
             }
             mediaPath = request.mediaPath().trim();
             mediaType = request.mediaType();
-            supabaseStorageService.validateChatMediaPathForBooking(bookingId, mediaPath, mediaType);
+            supabaseStorageService.assertChatMediaExistsForBooking(bookingId, mediaPath, mediaType);
             mediaMimeType = request.mediaMimeType();
             mediaSizeBytes = request.mediaSizeBytes();
         }

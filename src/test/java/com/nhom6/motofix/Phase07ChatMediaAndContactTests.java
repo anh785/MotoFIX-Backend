@@ -323,4 +323,30 @@ class Phase07ChatMediaAndContactTests {
         assertThrows(com.nhom6.motofix.exception.BadRequestException.class,
                 () -> supabaseStorageService.uploadChatMedia(booking.getId(), oversizedImg));
     }
+
+    @Test
+    @DisplayName("P09-CHAT-MEDIA-EXISTS: Rejects forged or nonexistent chat media path on sendMessage")
+    void sendMessageRejectsNonexistentChatMediaObject() throws Exception {
+        String missingPath = "chat-media/" + booking.getId() + "/does-not-exist.png";
+        org.mockito.Mockito.doThrow(new org.springframework.web.client.RestClientException("404 Not Found"))
+                .when(supabaseStorageService)
+                .createChatMediaSignedUrl(org.mockito.ArgumentMatchers.eq(missingPath), anyInt());
+
+        SendMessageRequest req = new SendMessageRequest(
+                "",
+                missingPath,
+                com.nhom6.motofix.enums.MediaType.IMAGE,
+                "image/png",
+                128L
+        );
+        mockMvc.perform(post("/api/bookings/" + booking.getId() + "/messages")
+                        .header("Authorization", "Bearer " + customerToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(req)))
+                .andExpect(status().isBadRequest());
+
+        assertTrue(chatMessageRepository
+                .findByBookingIdWithSender(booking.getId(), org.springframework.data.domain.Pageable.unpaged())
+                .isEmpty());
+    }
 }
