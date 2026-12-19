@@ -87,7 +87,7 @@ public class ChatService {
         if (isTerminal(booking.getStatus())) {
             throw new ConflictException("Đơn cứu hộ đã kết thúc (" + booking.getStatus() + "). Cuộc trò chuyện đã chuyển sang chế độ chỉ đọc.");
         }
-        return supabaseStorageService.uploadChatMedia(bookingId, file);
+        return supabaseStorageService.uploadChatMedia(bookingId, user.getId(), file);
     }
 
     @Transactional
@@ -122,7 +122,7 @@ public class ChatService {
             }
             mediaPath = request.mediaPath().trim();
             mediaType = request.mediaType();
-            supabaseStorageService.assertChatMediaExistsForBooking(bookingId, mediaPath, mediaType);
+            supabaseStorageService.assertChatMediaExistsForSender(bookingId, user.getId(), mediaPath, mediaType);
             mediaMimeType = request.mediaMimeType();
             mediaSizeBytes = request.mediaSizeBytes();
         }

@@ -41,6 +41,7 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doReturn;
 import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -214,9 +215,9 @@ class Phase07ChatMediaAndContactTests {
     @Test
     @DisplayName("P07-CHAT-MEDIA: Validates size/magic bytes/auth, stores metadata only in STOMP, signs URL per participant")
     void chatMediaValidationStompAndSignedUrl() throws Exception {
-        String fakePath = "chat-media/" + booking.getId() + "/" + UUID.randomUUID() + ".png";
+        String fakePath = "chat-media/" + booking.getId() + "/" + customer.getId() + "/" + UUID.randomUUID() + ".png";
         doReturn(new UploadChatMediaResponse(fakePath, com.nhom6.motofix.enums.MediaType.IMAGE, "image/png", 128L))
-                .when(supabaseStorageService).uploadChatMedia(any(UUID.class), any());
+                .when(supabaseStorageService).uploadChatMedia(eq(booking.getId()), eq(customer.getId()), any());
         doReturn("https://example.supabase.co/storage/v1/object/sign/chat-media/test?token=signed")
                 .when(supabaseStorageService).createChatMediaSignedUrl(anyString(), anyInt());
 
@@ -260,6 +261,16 @@ class Phase07ChatMediaAndContactTests {
                 "image/png",
                 128L
         );
+        mockMvc.perform(post("/api/bookings/" + booking.getId() + "/messages")
+                        .header("Authorization", "Bearer " + providerToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(mediaOnlyReq)))
+                .andExpect(status().isBadRequest());
+        mockMvc.perform(post("/api/bookings/" + booking.getId() + "/messages")
+                        .header("Authorization", "Bearer " + strangerToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(mediaOnlyReq)))
+                .andExpect(status().isForbidden());
         String msgJson = mockMvc.perform(post("/api/bookings/" + booking.getId() + "/messages")
                         .header("Authorization", "Bearer " + customerToken)
                         .contentType(MediaType.APPLICATION_JSON)
@@ -312,25 +323,25 @@ class Phase07ChatMediaAndContactTests {
         byte[] badBytes = "not-an-image".getBytes();
         MockMultipartFile fakeJpg = new MockMultipartFile("file", "fake.jpg", "image/jpeg", badBytes);
         assertThrows(com.nhom6.motofix.exception.BadRequestException.class,
-                () -> supabaseStorageService.uploadChatMedia(booking.getId(), fakeJpg));
+                () -> supabaseStorageService.uploadChatMedia(booking.getId(), customer.getId(), fakeJpg));
 
         MockMultipartFile badMime = new MockMultipartFile("file", "doc.pdf", "application/pdf", badBytes);
         assertThrows(com.nhom6.motofix.exception.BadRequestException.class,
-                () -> supabaseStorageService.uploadChatMedia(booking.getId(), badMime));
+                () -> supabaseStorageService.uploadChatMedia(booking.getId(), customer.getId(), badMime));
 
         byte[] hugeImg = new byte[5 * 1024 * 1024 + 10];
         MockMultipartFile oversizedImg = new MockMultipartFile("file", "big.png", "image/png", hugeImg);
         assertThrows(com.nhom6.motofix.exception.BadRequestException.class,
-                () -> supabaseStorageService.uploadChatMedia(booking.getId(), oversizedImg));
+                () -> supabaseStorageService.uploadChatMedia(booking.getId(), customer.getId(), oversizedImg));
     }
 
     @Test
     @DisplayName("P09-CHAT-MEDIA-EXISTS: Rejects forged or nonexistent chat media path on sendMessage")
     void sendMessageRejectsNonexistentChatMediaObject() throws Exception {
-        String missingPath = "chat-media/" + booking.getId() + "/does-not-exist.png";
+        String missingPath = "chat-media/" + booking.getId() + "/" + customer.getId() + "/" + UUID.randomUUID() + ".png";
         org.mockito.Mockito.doThrow(new org.springframework.web.client.RestClientException("404 Not Found"))
                 .when(supabaseStorageService)
-                .createChatMediaSignedUrl(org.mockito.ArgumentMatchers.eq(missingPath), anyInt());
+                .createChatMediaSignedUrl(eq(missingPath), anyInt());
 
         SendMessageRequest req = new SendMessageRequest(
                 "",
@@ -348,5 +359,6 @@ class Phase07ChatMediaAndContactTests {
         assertTrue(chatMessageRepository
                 .findByBookingIdWithSender(booking.getId(), org.springframework.data.domain.Pageable.unpaged())
                 .isEmpty());
+        org.mockito.Mockito.verify(supabaseStorageService).createChatMediaSignedUrl(missingPath, 60);
     }
 }

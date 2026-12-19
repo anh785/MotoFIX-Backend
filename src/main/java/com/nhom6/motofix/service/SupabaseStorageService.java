@@ -21,6 +21,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.regex.Pattern;
 
 @Service
 public class SupabaseStorageService {
@@ -28,6 +29,8 @@ public class SupabaseStorageService {
     private static final long MAX_IMAGE_SIZE = 5L * 1024 * 1024;   // 5 MB
     private static final long MAX_VIDEO_SIZE = 50L * 1024 * 1024;  // 50 MB
     private static final int MAX_FILES = 10;
+    private static final Pattern CHAT_MEDIA_FILENAME = Pattern.compile(
+            "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\\.[a-z0-9]+");
 
     @Value("${spring.supabase.url}")
     private String supabaseUrl;
@@ -52,6 +55,8 @@ public class SupabaseStorageService {
     private static RestClient createRestClient() {
         HttpClient httpClient = HttpClient.newBuilder()
                 .connectTimeout(Duration.ofSeconds(10))
+                // Keep streamed uploads on HTTP/1.1 after Storage rejected the HTTP/2 body.
+                .version(HttpClient.Version.HTTP_1_1)
                 .build();
         JdkClientHttpRequestFactory requestFactory = new JdkClientHttpRequestFactory(httpClient);
         requestFactory.setReadTimeout(Duration.ofSeconds(60));
@@ -179,9 +184,9 @@ public class SupabaseStorageService {
         return createBucketSignedUrl(providerDocumentsBucket, storedPath, expiresInSeconds, "Invalid private document path");
     }
 
-    public UploadChatMediaResponse uploadChatMedia(UUID bookingId, MultipartFile file) throws IOException {
-        if (bookingId == null) {
-            throw new BadRequestException("Booking ID is required");
+    public UploadChatMediaResponse uploadChatMedia(UUID bookingId, UUID uploaderId, MultipartFile file) throws IOException {
+        if (bookingId == null || uploaderId == null) {
+            throw new BadRequestException("Booking ID and uploader ID are required");
         }
         if (file == null || file.isEmpty()) {
             throw new BadRequestException("File is empty");
@@ -189,6 +194,7 @@ public class SupabaseStorageService {
 
         String contentType = file.getContentType() != null ? file.getContentType().toLowerCase() : "";
         String extension = getFileExtension(file.getOriginalFilename());
+        String relativePath = bookingId + "/" + uploaderId + "/" + UUID.randomUUID() + extension;
 
         if (isAllowedImageMime(contentType)) {
             if (file.getSize() > MAX_IMAGE_SIZE) {
@@ -204,7 +210,6 @@ public class SupabaseStorageService {
             if (!matchesImageMagicBytes(bytes, extension)) {
                 throw new BadRequestException("Nội dung tệp ảnh không khớp định dạng JPG, PNG hoặc WebP.");
             }
-            String relativePath = bookingId + "/" + UUID.randomUUID() + extension;
             uploadPrivateBytes(chatMediaBucket, relativePath, mediaType, bytes);
             return new UploadChatMediaResponse(
                     chatMediaBucket + "/" + relativePath,
@@ -227,12 +232,11 @@ public class SupabaseStorageService {
             byte[] header = new byte[16];
             int readBytes;
             try (var is = file.getInputStream()) {
-                readBytes = is.read(header);
+                readBytes = is.readNBytes(header, 0, header.length);
             }
             if (readBytes < 8 || !matchesVideoMagicBytes(header, readBytes, extension)) {
                 throw new BadRequestException("Nội dung tệp video không khớp định dạng MP4, MOV hoặc WebM.");
             }
-            String relativePath = bookingId + "/" + UUID.randomUUID() + extension;
             String uploadUrl = String.format("%s/storage/v1/object/%s/%s", supabaseUrl, chatMediaBucket, relativePath);
             restClient.post()
                     .uri(uploadUrl)
@@ -254,24 +258,21 @@ public class SupabaseStorageService {
         throw new BadRequestException("Chỉ hỗ trợ ảnh (JPG, PNG, WebP tối đa 5 MB) hoặc video (MP4, MOV, WebM tối đa 50 MB).");
     }
 
-    public void validateChatMediaPathForBooking(
+    private void validateChatMediaPathForSender(
             UUID bookingId,
+            UUID uploaderId,
             String storedPath,
             com.nhom6.motofix.enums.MediaType mediaType
     ) {
-        if (bookingId == null || mediaType == null || storedPath == null || storedPath.isBlank()) {
+        if (bookingId == null || uploaderId == null || mediaType == null || storedPath == null || storedPath.isBlank()) {
             throw new BadRequestException("Thiếu thông tin tệp đính kèm.");
         }
-        String prefix = chatMediaBucket + "/" + bookingId + "/";
-        if (!storedPath.startsWith(prefix)
-                || storedPath.contains("..")
-                || storedPath.contains("\\")
-                || storedPath.contains("?")
-                || storedPath.contains("#")) {
-            throw new BadRequestException("Đường dẫn tệp đính kèm không hợp lệ cho đơn cứu hộ này.");
+        String prefix = chatMediaBucket + "/" + bookingId + "/" + uploaderId + "/";
+        if (!storedPath.startsWith(prefix)) {
+            throw new BadRequestException("Tệp đính kèm phải do bạn tải lên cho đơn cứu hộ này.");
         }
         String fileName = storedPath.substring(prefix.length());
-        if (fileName.isBlank() || fileName.contains("/")) {
+        if (!CHAT_MEDIA_FILENAME.matcher(fileName).matches()) {
             throw new BadRequestException("Tên tệp đính kèm không hợp lệ.");
         }
         String extension = getFileExtension(fileName);
@@ -286,12 +287,13 @@ public class SupabaseStorageService {
         }
     }
 
-    public void assertChatMediaExistsForBooking(
+    public void assertChatMediaExistsForSender(
             UUID bookingId,
+            UUID uploaderId,
             String storedPath,
             com.nhom6.motofix.enums.MediaType mediaType
     ) {
-        validateChatMediaPathForBooking(bookingId, storedPath, mediaType);
+        validateChatMediaPathForSender(bookingId, uploaderId, storedPath, mediaType);
         try {
             createChatMediaSignedUrl(storedPath, 60);
         } catch (BadRequestException ex) {
