@@ -205,8 +205,7 @@ public class AuthService {
      * (trả ID và status) và không đăng xuất.
      * - Nếu hợp lệ: nếu tài khoản có hồ sơ thợ, tự động offline và expire các offer
      * PENDING/ACCEPTED trên booking SEARCHING.
-     * - Thu hồi phiên hiện tại và chỉ đặt thợ offline khi tài khoản hết phiên hợp
-     * lệ.
+     * - Thu hồi phiên hiện tại, giữ các phiên đăng nhập khác còn hiệu lực.
      */
     @Transactional
     public MessageResponse logout(JwtService.Access access, String refreshValue) {
@@ -232,7 +231,8 @@ public class AuthService {
         }
         UUID sessionId = validAccess ? access.sessionId() : refresh.sessionId();
 
-        // 1. Kiểm tra đơn mở ở cả 2 vai
+        // Serialize the availability change and booking check with offer selection.
+        ProviderProfile profile = providerProfileRepository.findByUserIdWithLock(user.getId()).orElse(null);
         userService.checkNoActiveBookings(user, "Không thể đăng xuất khi đang có đơn cứu hộ chưa hoàn tất");
         sessions.revoke(sessionId, now);
 
@@ -244,9 +244,7 @@ public class AuthService {
         if (!hasOtherActiveSession) {
             userPushTokenRepository.deactivateAllByUserId(user.getId(), now);
         }
-        ProviderProfile profile = hasOtherActiveSession ? null
-                : providerProfileRepository.findByUserId(user.getId()).orElse(null);
-        if (profile != null) {
+        if (profile != null && profile.isActive()) {
             List<BookingOffer> waitingOffers = bookingOfferRepository.findWaitingOffersForProvider(
                     profile.getId(),
                     List.of(OfferStatus.PENDING, OfferStatus.ACCEPTED),
@@ -263,6 +261,7 @@ public class AuthService {
                 webSocketSyncService.notifyOfferExpired(profile.getId(), o.getId(), o.getBooking().getId());
                 webSocketSyncService.notifyOfferExpiredForBooking(o.getBooking().getId(), o.getId(), profile.getId());
             }
+            webSocketSyncService.notifyProviderAvailabilityChanged(profile.getId());
             log.info("Provider {} logged out: set offline and expired waiting offers", profile.getId());
         }
 

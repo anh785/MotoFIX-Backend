@@ -6,6 +6,7 @@ import com.nhom6.motofix.dto.request.ResetPasswordRequest;
 import com.nhom6.motofix.dto.request.ResetPasswordWithTokenRequest;
 import com.nhom6.motofix.dto.request.SwitchRoleRequest;
 import com.nhom6.motofix.entity.Role;
+import com.nhom6.motofix.entity.ProviderProfile;
 import com.nhom6.motofix.entity.User;
 import com.nhom6.motofix.exception.ConflictException;
 import com.nhom6.motofix.exception.BadRequestException;
@@ -64,13 +65,14 @@ class RefreshTokenServiceTests {
     private final ProviderProfileRepository providers = mock(ProviderProfileRepository.class);
     private final BookingOfferRepository offers = mock(BookingOfferRepository.class);
     private final WebSocketSyncService events = mock(WebSocketSyncService.class);
+    private final UserPushTokenRepository pushTokens = mock(UserPushTokenRepository.class);
     private final EmailService mail = mock(EmailService.class);
     private final PlatformTransactionManager transactions = mock(PlatformTransactionManager.class);
     private final PasswordRecoveryService recovery = new PasswordRecoveryService(users, passwords, sessions, mail,
             Runnable::run, transactions, Base64.getEncoder().encodeToString(new byte[32]));
     private final AuthService auth = new AuthService(mock(UserMapper.class), users, mock(RoleRepository.class),
             passwords, jwt, bookingGuard, providers, offers, recovery, events, sessions,
-            mock(GoogleIdTokenVerifier.class), mock(UserPushTokenRepository.class));
+            mock(GoogleIdTokenVerifier.class), pushTokens);
 
     @BeforeEach
     void setUp() {
@@ -184,24 +186,43 @@ class RefreshTokenServiceTests {
     }
 
     @Test
-    void logoutCanUseRefreshAndKeepsTheProviderOnlineWhenAnotherSessionExists() {
+    void logoutMakesProviderOfflineWhileOtherSessionsRemainValid() {
         when(repository.findToken(anyString()))
                 .thenReturn(Optional.of(token(Instant.now().plusSeconds(60), null, null)));
         when(repository.hasActiveSession(user.getId(), 0)).thenReturn(true);
-        auth.logout(null, RAW_TOKEN);
+        var profile = new ProviderProfile();
+        profile.setId(UUID.randomUUID());
+        profile.setActive(true);
+        when(providers.findByUserIdWithLock(user.getId())).thenReturn(Optional.of(profile));
+
+        auth.logout(null, RAW_TOKEN, "fixture-device-token");
+
         verify(repository).revokeSession(eq(sessionId), any());
         assertEquals(0, user.getTokenVersion());
         verify(bookingGuard).checkNoActiveBookings(eq(user), anyString());
-        verifyNoInteractions(providers, offers, events);
+        assertFalse(profile.isActive());
+        verify(providers).saveAndFlush(profile);
+        verify(events).notifyProviderAvailabilityChanged(profile.getId());
+        verify(pushTokens).deactivateByExpoPushTokenAndUserId(eq("fixture-device-token"), eq(user.getId()), any());
+        verify(pushTokens, never()).deactivateAllByUserId(any(), any());
     }
 
     @Test
     void bookingConflictLeavesSessionIntact() {
         when(repository.findToken(anyString()))
                 .thenReturn(Optional.of(token(Instant.now().plusSeconds(60), null, null)));
+        var profile = new ProviderProfile();
+        profile.setActive(true);
+        when(providers.findByUserIdWithLock(user.getId())).thenReturn(Optional.of(profile));
         doThrow(new ConflictException("Active booking")).when(bookingGuard).checkNoActiveBookings(eq(user), anyString());
-        assertThrows(ConflictException.class, () -> auth.logout(null, RAW_TOKEN));
+        assertThrows(ConflictException.class, () -> auth.logout(null, RAW_TOKEN, "fixture-device-token"));
+        var order = inOrder(providers, bookingGuard);
+        order.verify(providers).findByUserIdWithLock(user.getId());
+        order.verify(bookingGuard).checkNoActiveBookings(eq(user), anyString());
+        assertTrue(profile.isActive());
         verify(repository, never()).revokeSession(any(), any());
+        verifyNoMoreInteractions(providers);
+        verifyNoInteractions(offers, pushTokens, events);
     }
 
     @Test

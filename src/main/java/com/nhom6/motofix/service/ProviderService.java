@@ -283,6 +283,7 @@ public class ProviderService {
         }
 
         boolean requestedActive = Boolean.TRUE.equals(request.isActive());
+        boolean availabilityChanged = requestedActive != provider.isActive();
 
         if (requestedActive) {
             // Chỉ provider APPROVED mới được bật nhận đơn (online)
@@ -323,6 +324,9 @@ public class ProviderService {
         }
 
         ProviderProfile saved = providerProfileRepository.save(provider);
+        if (availabilityChanged) {
+            webSocketSyncService.notifyProviderAvailabilityChanged(saved.getId());
+        }
         return providerProfileMapper.toResponse(saved);
     }
 

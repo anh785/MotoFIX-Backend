@@ -263,6 +263,34 @@ class BookingDistributionTask3Tests {
     }
 
     @Test
+    void providerSearchUsesInclusiveGpsLimitsAndRecoversWithoutTogglingOnline() {
+        List<UUID> ids = providers(5, 1);
+        User c = customer();
+        Booking b = booking(c);
+        Instant now = Instant.now().truncatedTo(java.time.temporal.ChronoUnit.SECONDS);
+        Instant cutoff = now.minusSeconds(300);
+        jdbc.update("UPDATE provider_locations SET recorded_at=?, accuracy_m=199 WHERE provider_id=?",
+                Timestamp.from(now.minusSeconds(299)), ids.get(0));
+        jdbc.update("UPDATE provider_locations SET recorded_at=?, accuracy_m=200 WHERE provider_id=?",
+                Timestamp.from(cutoff), ids.get(1));
+        jdbc.update("UPDATE provider_locations SET recorded_at=? WHERE provider_id=?",
+                Timestamp.from(cutoff.minusMillis(1)), ids.get(2));
+        jdbc.update("UPDATE provider_locations SET accuracy_m=200.1 WHERE provider_id=?", ids.get(3));
+        jdbc.update("UPDATE provider_profile SET is_active=false WHERE id=?", ids.get(4));
+        var eligible = providerRepository.findNearbyEligibleProviders(
+                LAT, LNG, 3000, b.getId(), c.getId(), LocalDateTime.ofInstant(now, ZoneOffset.UTC), cutoff, 200);
+        assertEquals(2, eligible.size());
+        assertTrue(eligible.stream().anyMatch(p -> p.getId().equals(ids.get(0))));
+        assertTrue(eligible.stream().anyMatch(p -> p.getId().equals(ids.get(1))));
+
+        jdbc.update("UPDATE provider_locations SET recorded_at=? WHERE provider_id=?", Timestamp.from(now), ids.get(2));
+        var recovered = providerRepository.findNearbyEligibleProviders(
+                LAT, LNG, 3000, b.getId(), c.getId(), LocalDateTime.ofInstant(now, ZoneOffset.UTC), cutoff, 200);
+        assertEquals(3, recovered.size());
+        assertTrue(recovered.stream().anyMatch(p -> p.getId().equals(ids.get(2))));
+    }
+
+    @Test
     void concurrentCreationAndExpansionFor25ProvidersNeverExceedsTenPending() throws Exception {
         List<UUID> ids = providers(25, 1);
         for (int i = 0; i < 9; i++) pendingOffers(booking(customer()).getId(), ids);

@@ -222,6 +222,18 @@ class ProviderLocationTimezoneTests {
         assertFalse(ok.stale());
         assertTrue(ok.updated());
 
+        // The age and accuracy thresholds are inclusive.
+        for (double accuracy : List.of(199.0, 200.0)) {
+            Instant boundary = NOW.minusSeconds(300);
+            when(locationRepo.findByProviderId(providerId)).thenReturn(Optional.of(
+                    new ProviderLocation(providerId, 10.768, 106.685, accuracy, null, null, boundary, NOW)
+            ));
+            ProviderLocationResponse atLimit = service.updateLocation(user,
+                    new UpdateProviderLocationRequest(10.768, 106.685, accuracy, null, null, boundary));
+            assertFalse(atLimit.stale());
+            assertEquals(boundary, atLimit.recordedAt());
+        }
+
         // 201m accuracy -> rejected
         assertThrows(BadRequestException.class, () -> service.updateLocation(
                 user, new UpdateProviderLocationRequest(10.768, 106.685, 201.0, null, null, NOW)

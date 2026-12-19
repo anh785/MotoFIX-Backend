@@ -28,6 +28,13 @@ public class WebSocketSyncService {
     private final BookingSearchPolicy searchPolicy;
     private final com.nhom6.motofix.repository.BookingRepository bookingRepository;
 
+    public void notifyProviderAvailabilityChanged(UUID providerId) {
+        eventPublisher.publishEvent(new BookingSyncApplicationEvent(
+                "/topic/providers/" + providerId + "/offers",
+                SyncEventPayload.of(SyncEventType.PROVIDER_AVAILABILITY_CHANGED,
+                        null, null, null, null, null, null, "/api/providers/me")));
+    }
+
     public void notifyOfferRefreshed(UUID providerId, IncomingOfferResponse offer) {
         if (providerId == null || offer == null) return;
         eventPublisher.publishEvent(new BookingSyncApplicationEvent(
