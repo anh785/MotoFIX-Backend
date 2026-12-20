@@ -12,11 +12,14 @@ import com.nhom6.motofix.entity.ProviderProfile;
 import com.nhom6.motofix.entity.User;
 import com.nhom6.motofix.enums.SyncEventType;
 import com.nhom6.motofix.websocket.BookingSyncApplicationEvent;
+import com.nhom6.motofix.websocket.OfferBatchPushApplicationEvent;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.UUID;
 
 @Slf4j
@@ -82,6 +85,33 @@ public class WebSocketSyncService {
                 "/api/providers/incoming-offers"
         );
         eventPublisher.publishEvent(new BookingSyncApplicationEvent(dest, payload));
+    }
+
+    public void notifyOffersNewBatch(UUID bookingId, List<BookingOffer> savedOffers) {
+        if (savedOffers == null || savedOffers.isEmpty()) return;
+        List<OfferBatchPushApplicationEvent.OfferPushTarget> pushTargets = new ArrayList<>(savedOffers.size());
+        for (BookingOffer o : savedOffers) {
+            UUID providerId = o.getProvider() != null ? o.getProvider().getId() : null;
+            if (providerId == null) continue;
+            IncomingOfferResponse offer = IncomingOfferResponse.from(o);
+            String dest = "/topic/providers/" + providerId + "/offers";
+            SyncEventPayload payload = SyncEventPayload.of(
+                    SyncEventType.OFFER_NEW,
+                    offer.bookingId(),
+                    offer.offerId(),
+                    com.nhom6.motofix.enums.BookingStatus.SEARCHING,
+                    null,
+                    null,
+                    "Có yêu cầu cứu hộ mới gần bạn",
+                    offer,
+                    "/api/providers/incoming-offers"
+            );
+            eventPublisher.publishEvent(new BookingSyncApplicationEvent(dest, payload, true));
+            pushTargets.add(new OfferBatchPushApplicationEvent.OfferPushTarget(providerId, offer.offerId(), payload.eventId()));
+        }
+        if (!pushTargets.isEmpty()) {
+            eventPublisher.publishEvent(new OfferBatchPushApplicationEvent(bookingId, pushTargets));
+        }
     }
 
     /**

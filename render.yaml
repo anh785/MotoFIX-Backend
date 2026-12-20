@@ -45,10 +45,30 @@ services:
       - key: BOOKING_OFFER_TTL
         value: 30m
       - key: BOOKING_SEARCH_WAIT
-        value: 15m
+        value: 5m
+      - key: BOOKING_SEARCH_INSTANT_THRESHOLD
+        value: "5"
       - key: MAPBOX_ACCESS_TOKEN
         sync: false
       - key: PROVIDER_LOCATION_MAX_AGE
         value: 300s
       - key: PROVIDER_LOCATION_MAX_ACCURACY_M
         value: "200"
+      - key: SUPABASE_BUCKET_CHAT_MEDIA
+        value: chat-media
+      - key: GOOGLE_OAUTH_CLIENT_IDS
+        sync: false
+      - key: PUSH_EXPO_ENABLED
+        value: "true"
+      - key: EXPO_PUSH_ACCESS_TOKEN
+        sync: false
+      - key: VOICE_STREAM_ENABLED
+        value: "true"
+      - key: STREAM_API_KEY
+        sync: false
+      - key: STREAM_API_SECRET
+        sync: false
+      - key: STREAM_CALL_TYPE
+        value: audio_call
+      - key: VOICE_CALL_RING_TIMEOUT
+        value: 45s

@@ -20,6 +20,7 @@ import com.nhom6.motofix.service.ExpoPushClient;
 import com.nhom6.motofix.service.ExpoPushClient.ExpoPushTicket;
 import com.nhom6.motofix.service.PushNotificationService;
 import com.nhom6.motofix.websocket.BookingSyncApplicationEvent;
+import com.nhom6.motofix.websocket.OfferBatchPushApplicationEvent;
 import com.nhom6.motofix.websocket.PushNotificationEventListener;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -277,5 +278,100 @@ class Phase08PushNotificationTests {
 
         assertFalse(pushTokenRepository.findByExpoPushToken(custToken).orElseThrow().isActive());
         assertTrue(pushTokenRepository.findByExpoPushToken(provToken).orElseThrow().isActive());
+    }
+
+    @Test
+    @DisplayName("OfferBatchPushApplicationEvent sends OFFER_NEW push in a single batch only to active PROVIDER tokens")
+    void offerBatchPushDispatchesOnlyActiveProviderTokens() {
+        User provActive = createTestUser("batchp1", "PROVIDER");
+        User provCustomerRole = createTestUser("batchp2", "PROVIDER");
+        User provInactive = createTestUser("batchp3", "PROVIDER");
+
+        ProviderProfile p1 = new ProviderProfile();
+        p1.setUser(provActive);
+        p1.setBusinessName("Batch Garage 1");
+        p1.setAddress("Addr 1");
+        p1.setBaseLat(10.77f);
+        p1.setBaseLng(106.70f);
+        p1.setApprovalStatus(ApprovalStatus.APPROVED);
+        p1 = providerProfileRepository.save(p1);
+        createdProviderIds.add(p1.getId());
+
+        ProviderProfile p2 = new ProviderProfile();
+        p2.setUser(provCustomerRole);
+        p2.setBusinessName("Batch Garage 2");
+        p2.setAddress("Addr 2");
+        p2.setBaseLat(10.77f);
+        p2.setBaseLng(106.70f);
+        p2.setApprovalStatus(ApprovalStatus.APPROVED);
+        p2 = providerProfileRepository.save(p2);
+        createdProviderIds.add(p2.getId());
+
+        ProviderProfile p3 = new ProviderProfile();
+        p3.setUser(provInactive);
+        p3.setBusinessName("Batch Garage 3");
+        p3.setAddress("Addr 3");
+        p3.setBaseLat(10.77f);
+        p3.setBaseLng(106.70f);
+        p3.setApprovalStatus(ApprovalStatus.APPROVED);
+        p3 = providerProfileRepository.save(p3);
+        createdProviderIds.add(p3.getId());
+
+        String tokActive = "ExponentPushToken[" + UUID.randomUUID() + "]";
+        String tokCustRole = "ExponentPushToken[" + UUID.randomUUID() + "]";
+        String tokInactive = "ExponentPushToken[" + UUID.randomUUID() + "]";
+        createdTokens.add(tokActive);
+        createdTokens.add(tokCustRole);
+        createdTokens.add(tokInactive);
+
+        UserPushToken t1 = new UserPushToken();
+        t1.setUser(provActive);
+        t1.setExpoPushToken(tokActive);
+        t1.setPlatform("ANDROID");
+        t1.setActiveRole("PROVIDER");
+        t1.setActive(true);
+        pushTokenRepository.save(t1);
+
+        UserPushToken t2 = new UserPushToken();
+        t2.setUser(provCustomerRole);
+        t2.setExpoPushToken(tokCustRole);
+        t2.setPlatform("ANDROID");
+        t2.setActiveRole("CUSTOMER");
+        t2.setActive(true);
+        pushTokenRepository.save(t2);
+
+        UserPushToken t3 = new UserPushToken();
+        t3.setUser(provInactive);
+        t3.setExpoPushToken(tokInactive);
+        t3.setPlatform("IOS");
+        t3.setActiveRole("PROVIDER");
+        t3.setActive(false);
+        pushTokenRepository.save(t3);
+
+        List<ExpoPushClient.ExpoPushMessage> captured = new ArrayList<>();
+        when(expoPushClient.sendBatch(anyList())).thenAnswer(inv -> {
+            List<ExpoPushClient.ExpoPushMessage> msgs = inv.getArgument(0);
+            captured.addAll(msgs);
+            return msgs.stream()
+                    .map(m -> new ExpoPushTicket("ticket-" + UUID.randomUUID(), m.to(), "ok", null, null))
+                    .toList();
+        });
+
+        UUID bookingId = UUID.randomUUID();
+        pushEventListener.onOfferBatchPushEvent(new OfferBatchPushApplicationEvent(
+                bookingId,
+                List.of(
+                        new OfferBatchPushApplicationEvent.OfferPushTarget(p1.getId(), UUID.randomUUID(), UUID.randomUUID()),
+                        new OfferBatchPushApplicationEvent.OfferPushTarget(p2.getId(), UUID.randomUUID(), UUID.randomUUID()),
+                        new OfferBatchPushApplicationEvent.OfferPushTarget(p3.getId(), UUID.randomUUID(), UUID.randomUUID())
+                )
+        ));
+
+        verify(expoPushClient, timeout(2000).times(1)).sendBatch(anyList());
+        assertEquals(1, captured.size());
+        assertEquals(tokActive, captured.get(0).to());
+        assertEquals("OFFER_NEW", captured.get(0).data().get("eventType"));
+        assertEquals("PROVIDER", captured.get(0).data().get("targetRole"));
+        assertEquals(bookingId.toString(), captured.get(0).data().get("bookingId"));
     }
 }

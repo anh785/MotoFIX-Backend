@@ -34,6 +34,10 @@ public class PushNotificationService {
     @Value("${push.expo.enabled:true}")
     private boolean pushEnabled;
 
+    public boolean isPushEnabled() {
+        return pushEnabled;
+    }
+
     @Transactional
     public void registerToken(User currentUser, RegisterPushTokenRequest request) {
         if (currentUser == null) {
@@ -143,6 +147,48 @@ public class PushNotificationService {
                 userId,
                 targetRole,
                 channelId,
+                messages.size(),
+                okCount,
+                errorCount
+        );
+    }
+
+    public void sendBatchMessages(List<ExpoPushMessage> messages, String contextLabel) {
+        if (!pushEnabled || messages == null || messages.isEmpty()) {
+            return;
+        }
+        int okCount = 0;
+        int errorCount = 0;
+        int batchSize = 100;
+        TransactionTemplate tx = new TransactionTemplate(transactionManager);
+        for (int i = 0; i < messages.size(); i += batchSize) {
+            List<ExpoPushMessage> chunk = messages.subList(i, Math.min(i + batchSize, messages.size()));
+            List<ExpoPushTicket> tickets = sendWithSingleRetry(chunk);
+            for (ExpoPushTicket ticket : tickets) {
+                if ("ok".equalsIgnoreCase(ticket.status())) {
+                    okCount++;
+                    continue;
+                }
+                errorCount++;
+                log.warn(
+                        "Expo push batch ticket error ({}): errorCode={} message={}",
+                        contextLabel,
+                        ticket.errorCode(),
+                        ticket.message()
+                );
+                if (ticket.isDeviceNotRegistered() && ticket.token() != null) {
+                    try {
+                        tx.executeWithoutResult(
+                                status -> pushTokenRepository.deactivateByExpoPushToken(ticket.token(), Instant.now()));
+                    } catch (RuntimeException ex) {
+                        log.warn("Failed to deactivate unregistered push token: {}", ex.getClass().getSimpleName());
+                    }
+                }
+            }
+        }
+        log.info(
+                "Expo push batch dispatched ({}): tokens={} ok={} errors={}",
+                contextLabel,
                 messages.size(),
                 okCount,
                 errorCount

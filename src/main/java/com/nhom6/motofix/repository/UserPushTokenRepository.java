@@ -7,6 +7,7 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
 import java.time.Instant;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -18,6 +19,16 @@ public interface UserPushTokenRepository extends JpaRepository<UserPushToken, UU
     List<UserPushToken> findByUserIdAndActiveTrueAndActiveRole(UUID userId, String activeRole);
 
     List<UserPushToken> findByUserIdAndActiveTrue(UUID userId);
+
+    @Query("""
+        SELECT p.id, t.expoPushToken
+        FROM UserPushToken t
+        JOIN ProviderProfile p ON p.user.id = t.user.id
+        WHERE p.id IN :providerIds
+          AND t.active = true
+          AND t.activeRole = 'PROVIDER'
+        """)
+    List<Object[]> findActiveProviderPushTokensByProviderIds(@Param("providerIds") Collection<UUID> providerIds);
 
     @Modifying
     @Query("UPDATE UserPushToken t SET t.activeRole = :activeRole, t.updatedAt = :now WHERE t.user.id = :userId AND t.active = true")

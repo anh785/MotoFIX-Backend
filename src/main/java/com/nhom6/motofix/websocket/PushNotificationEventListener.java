@@ -7,6 +7,8 @@ import com.nhom6.motofix.enums.BookingStatus;
 import com.nhom6.motofix.enums.SyncEventType;
 import com.nhom6.motofix.repository.BookingRepository;
 import com.nhom6.motofix.repository.ProviderProfileRepository;
+import com.nhom6.motofix.repository.UserPushTokenRepository;
+import com.nhom6.motofix.service.ExpoPushClient.ExpoPushMessage;
 import com.nhom6.motofix.service.PushNotificationService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -15,7 +17,9 @@ import org.springframework.stereotype.Component;
 import org.springframework.transaction.event.TransactionPhase;
 import org.springframework.transaction.event.TransactionalEventListener;
 
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
@@ -31,12 +35,13 @@ public class PushNotificationEventListener {
 
     private final BookingRepository bookingRepository;
     private final ProviderProfileRepository providerProfileRepository;
+    private final UserPushTokenRepository userPushTokenRepository;
     private final PushNotificationService pushNotificationService;
 
     @Async("pushTaskExecutor")
     @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT, fallbackExecution = true)
     public void onBookingSyncEvent(BookingSyncApplicationEvent event) {
-        if (event == null || event.destination() == null || event.payload() == null) {
+        if (event == null || event.destination() == null || event.payload() == null || event.skipPush()) {
             return;
         }
         try {
@@ -44,6 +49,71 @@ public class PushNotificationEventListener {
         } catch (RuntimeException ex) {
             log.warn("Push notification listener error for event {}: {}",
                     event.payload().eventType(), ex.getClass().getSimpleName());
+        }
+    }
+
+    @Async("pushTaskExecutor")
+    @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT, fallbackExecution = true)
+    public void onOfferBatchPushEvent(OfferBatchPushApplicationEvent event) {
+        if (event == null || event.targets() == null || event.targets().isEmpty()
+                || !pushNotificationService.isPushEnabled()) {
+            return;
+        }
+        try {
+            List<UUID> providerIds = event.targets().stream()
+                    .map(OfferBatchPushApplicationEvent.OfferPushTarget::providerId)
+                    .filter(id -> id != null)
+                    .distinct()
+                    .toList();
+            if (providerIds.isEmpty()) {
+                return;
+            }
+            List<Object[]> rows = userPushTokenRepository.findActiveProviderPushTokensByProviderIds(providerIds);
+            if (rows.isEmpty()) {
+                return;
+            }
+            Map<UUID, List<String>> tokensByProvider = new HashMap<>();
+            for (Object[] row : rows) {
+                UUID providerId = (UUID) row[0];
+                String token = (String) row[1];
+                if (providerId != null && token != null && !token.isBlank()) {
+                    tokensByProvider.computeIfAbsent(providerId, ignored -> new ArrayList<>()).add(token);
+                }
+            }
+            List<ExpoPushMessage> messages = new ArrayList<>();
+            for (OfferBatchPushApplicationEvent.OfferPushTarget target : event.targets()) {
+                List<String> tokens = tokensByProvider.get(target.providerId());
+                if (tokens == null || tokens.isEmpty()) {
+                    continue;
+                }
+                Map<String, Object> data = new HashMap<>();
+                if (target.eventId() != null)
+                    data.put("eventId", target.eventId().toString());
+                data.put("eventType", SyncEventType.OFFER_NEW.name());
+                if (event.bookingId() != null)
+                    data.put("bookingId", event.bookingId().toString());
+                if (target.offerId() != null)
+                    data.put("offerId", target.offerId().toString());
+                data.put("status", BookingStatus.SEARCHING.name());
+                data.put("targetRole", "PROVIDER");
+                data.put("openChat", false);
+                for (String token : tokens) {
+                    messages.add(new ExpoPushMessage(
+                            token,
+                            "Có yêu cầu cứu hộ mới",
+                            "Khách hàng gần bạn đang cần hỗ trợ cứu hộ.",
+                            CHANNEL_OFFERS,
+                            "default",
+                            "high",
+                            data));
+                }
+            }
+            if (!messages.isEmpty()) {
+                pushNotificationService.sendBatchMessages(messages, "OFFER_NEW batch booking=" + event.bookingId());
+            }
+        } catch (RuntimeException ex) {
+            log.warn("Push notification batch listener error for booking {}: {}",
+                    event.bookingId(), ex.getClass().getSimpleName());
         }
     }
 

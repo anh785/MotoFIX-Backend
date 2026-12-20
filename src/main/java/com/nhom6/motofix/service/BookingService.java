@@ -1043,9 +1043,7 @@ public class BookingService {
             webSocketSyncService.notifyOfferExpired(o.getProvider().getId(), o.getId(), booking.getId());
             webSocketSyncService.notifyPendingOfferExpiredForBooking(booking.getId(), o.getId(), o.getProvider().getId());
         }
-        for (BookingOffer o : savedOffers) {
-            webSocketSyncService.notifyOfferNew(o.getProvider().getId(), IncomingOfferResponse.from(o));
-        }
+        webSocketSyncService.notifyOffersNewBatch(booking.getId(), savedOffers);
         for (BookingOffer o : refreshedOffers) {
             webSocketSyncService.notifyOfferRefreshed(o.getProvider().getId(), IncomingOfferResponse.from(o));
         }
