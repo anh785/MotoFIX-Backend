@@ -48,6 +48,10 @@ public class ChatMessage {
     @Column(name = "media_size_bytes")
     private Long mediaSizeBytes;
 
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "call_id")
+    private VoiceCall voiceCall;
+
     @Convert(converter = UtcInstantAttributeConverter.class)
     @Column(name = "created_at", nullable = false)
     private Instant createdAt;

@@ -27,6 +27,7 @@ public class PushNotificationEventListener {
     private static final String CHANNEL_OFFERS = "rescue_offers_v2";
     private static final String CHANNEL_CHAT = "chat_messages_v2";
     private static final String CHANNEL_UPDATES = "booking_updates_v2";
+    private static final String CHANNEL_VOICE = "voice_calls_v1";
 
     private final BookingRepository bookingRepository;
     private final ProviderProfileRepository providerProfileRepository;
@@ -88,6 +89,11 @@ public class PushNotificationEventListener {
         if (destination.startsWith("/topic/bookings/") && destination.endsWith("/chat")) {
             if (type != SyncEventType.CHAT_MESSAGE || payload.bookingId() == null)
                 return;
+            // Suppress duplicate chat push for voice call log entries
+            if (payload.data() instanceof com.nhom6.motofix.dto.respond.ChatMessageResponse cmr
+                    && "CALL".equalsIgnoreCase(cmr.messageType())) {
+                return;
+            }
             Booking booking = bookingRepository.findByIdWithCustomerAndProvider(payload.bookingId()).orElse(null);
             if (booking == null)
                 return;
@@ -215,6 +221,43 @@ public class PushNotificationEventListener {
                     CHANNEL_UPDATES,
                     payload,
                     false);
+            case VOICE_CALL_RINGING -> {
+                if (payload.data() instanceof com.nhom6.motofix.dto.respond.VoiceCallResponse call
+                        && call.calleeId() != null) {
+                    String calleeRole = "PROVIDER".equalsIgnoreCase(call.calleeRole()) ? "PROVIDER" : "CUSTOMER";
+                    Map<String, Object> data = buildData(payload, calleeRole, false);
+                    data.put("callId", call.id() != null ? call.id().toString() : null);
+                    data.put("openCall", true);
+                    String callerName = call.callerName() != null && !call.callerName().isBlank()
+                            ? call.callerName() : "Đối phương";
+                    pushNotificationService.sendToUserRole(
+                            call.calleeId(),
+                            calleeRole,
+                            "Cuộc gọi thoại đến",
+                            callerName + " đang gọi cho bạn trong đơn cứu hộ.",
+                            CHANNEL_VOICE,
+                            data);
+                }
+            }
+            case VOICE_CALL_ENDED -> {
+                if (payload.data() instanceof com.nhom6.motofix.dto.respond.VoiceCallResponse call
+                        && call.status() == com.nhom6.motofix.enums.VoiceCallStatus.MISSED
+                        && call.calleeId() != null) {
+                    String calleeRole = "PROVIDER".equalsIgnoreCase(call.calleeRole()) ? "PROVIDER" : "CUSTOMER";
+                    Map<String, Object> data = buildData(payload, calleeRole, true);
+                    data.put("callId", call.id() != null ? call.id().toString() : null);
+                    data.put("openCall", false);
+                    String callerName = call.callerName() != null && !call.callerName().isBlank()
+                            ? call.callerName() : "Đối phương";
+                    pushNotificationService.sendToUserRole(
+                            call.calleeId(),
+                            calleeRole,
+                            "Cuộc gọi nhỡ",
+                            "Bạn có một cuộc gọi nhỡ từ " + callerName + ".",
+                            CHANNEL_VOICE,
+                            data);
+                }
+            }
             default -> {
                 // Intentionally ignore high-frequency location/search/internal offer lifecycle
                 // events

@@ -84,6 +84,12 @@ public class BookingService {
     private double locationMaxAccuracyM;
 
     private java.time.Clock clock = java.time.Clock.systemDefaultZone();
+    private VoiceCallService voiceCallService;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setVoiceCallService(VoiceCallService voiceCallService) {
+        this.voiceCallService = voiceCallService;
+    }
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     public void setClock(java.time.Clock clock) {
@@ -632,6 +638,9 @@ public class BookingService {
         booking.setCompletedAt(now);
         booking.setUpdatedAt(now);
         Booking saved = bookingRepository.save(booking);
+        if (voiceCallService != null) {
+            voiceCallService.endActiveCallsForBooking(bookingId, "BOOKING_COMPLETED");
+        }
         log.info("Provider {} confirmed payment via {} for booking {}, status moved to COMPLETED",
                 user.getId(), request.method(), bookingId);
 
@@ -695,6 +704,9 @@ public class BookingService {
         booking.setStatus(BookingStatus.CANCELLED);
         Booking saved = bookingRepository.saveAndFlush(booking);
         bookingRouteService.evict(bookingId);
+        if (voiceCallService != null) {
+            voiceCallService.endActiveCallsForBooking(bookingId, "BOOKING_CANCELLED");
+        }
 
         // Lấy danh sách offer đang mở (PENDING/ACCEPTED) trước khi expire để thông báo cho thợ
         List<BookingOffer> activeOffers = bookingOfferRepository.findActiveOffersByBookingId(

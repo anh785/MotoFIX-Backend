@@ -7,6 +7,7 @@ import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 import org.springframework.web.servlet.resource.NoResourceFoundException;
+import org.springframework.web.server.ResponseStatusException;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 
 import java.time.Instant;
@@ -195,6 +196,16 @@ public class GlobalExceptionHandler {
     ) {
         return ResponseEntity.badRequest().body(new ErrorResponse(
                 HttpStatus.BAD_REQUEST.value(), "Invalid value for parameter: " + exception.getName(), Instant.now()));
+    }
+
+    @ExceptionHandler(ResponseStatusException.class)
+    public ResponseEntity<ErrorResponse> handleResponseStatus(ResponseStatusException exception) {
+        int statusCode = exception.getStatusCode().value();
+        String message = exception.getReason() != null && !exception.getReason().isBlank()
+                ? exception.getReason()
+                : exception.getMessage();
+        return ResponseEntity.status(exception.getStatusCode())
+                .body(new ErrorResponse(statusCode, message, Instant.now()));
     }
 
     @ExceptionHandler(Exception.class)

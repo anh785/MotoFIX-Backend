@@ -14,10 +14,10 @@ import java.util.UUID;
 @Repository
 public interface ChatMessageRepository extends JpaRepository<ChatMessage, UUID> {
 
-    @Query(value = "SELECT cm FROM ChatMessage cm JOIN FETCH cm.sender WHERE cm.booking.id = :bookingId ORDER BY cm.createdAt ASC",
+    @Query(value = "SELECT cm FROM ChatMessage cm JOIN FETCH cm.sender LEFT JOIN FETCH cm.voiceCall WHERE cm.booking.id = :bookingId ORDER BY cm.createdAt ASC",
            countQuery = "SELECT COUNT(cm) FROM ChatMessage cm WHERE cm.booking.id = :bookingId")
     Page<ChatMessage> findByBookingIdWithSender(@Param("bookingId") UUID bookingId, Pageable pageable);
 
-    @Query("SELECT cm FROM ChatMessage cm JOIN FETCH cm.sender WHERE cm.booking.id = :bookingId ORDER BY cm.createdAt ASC")
+    @Query("SELECT cm FROM ChatMessage cm JOIN FETCH cm.sender LEFT JOIN FETCH cm.voiceCall WHERE cm.booking.id = :bookingId ORDER BY cm.createdAt ASC")
     List<ChatMessage> findByBookingIdWithSender(@Param("bookingId") UUID bookingId);
 }

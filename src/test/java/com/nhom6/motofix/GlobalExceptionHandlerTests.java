@@ -14,6 +14,8 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.http.HttpStatus;
+import org.springframework.web.server.ResponseStatusException;
 import org.springframework.web.context.support.AnnotationConfigWebApplicationContext;
 import org.springframework.web.servlet.config.annotation.EnableWebMvc;
 import org.springframework.web.servlet.config.annotation.ResourceHandlerRegistry;
@@ -74,6 +76,15 @@ class GlobalExceptionHandlerTests {
                 .andExpect(jsonPath("$.exception").doesNotExist());
     }
 
+    @Test
+    void responseStatusExceptionPreservesStatusAndMessage() throws Exception {
+        mvc.perform(get("/api/probe/unavailable"))
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.status").value(503))
+                .andExpect(jsonPath("$.message").value("Dịch vụ gọi thoại chưa được cấu hình"))
+                .andExpect(jsonPath("$.timestamp").exists());
+    }
+
     @Configuration(proxyBeanMethods = false)
     @EnableWebMvc
     @Import({ErrorProbe.class, GlobalExceptionHandler.class})
@@ -89,6 +100,11 @@ class GlobalExceptionHandlerTests {
         @GetMapping("/api/probe/{id}")
         String getProbe(@PathVariable("id") UUID id, @RequestParam(name = "page", defaultValue = "0") int page) {
             throw new IllegalStateException("test-only internal diagnostic");
+        }
+
+        @GetMapping("/api/probe/unavailable")
+        String getUnavailable() {
+            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Dịch vụ gọi thoại chưa được cấu hình");
         }
     }
 }

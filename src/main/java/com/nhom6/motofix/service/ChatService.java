@@ -200,7 +200,10 @@ public class ChatService {
 
     private ChatMessageResponse toResponse(ChatMessage msg, boolean includeSignedUrl) {
         User sender = msg.getSender();
-        String messageType = msg.getMediaType() != null ? msg.getMediaType().name() : "TEXT";
+        com.nhom6.motofix.entity.VoiceCall vc = msg.getVoiceCall();
+        String messageType = vc != null
+                ? "CALL"
+                : (msg.getMediaType() != null ? msg.getMediaType().name() : "TEXT");
         String signedUrl = null;
         if (includeSignedUrl && msg.getMediaPath() != null && !msg.getMediaPath().isBlank()) {
             try {
@@ -222,7 +225,10 @@ public class ChatService {
                 signedUrl,
                 msg.getMediaMimeType(),
                 msg.getMediaSizeBytes(),
-                msg.getCreatedAt()
+                msg.getCreatedAt(),
+                vc != null ? vc.getId() : null,
+                vc != null && vc.getStatus() != null ? vc.getStatus().name() : null,
+                vc != null ? vc.getDurationSeconds() : null
         );
     }
 }

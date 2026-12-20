@@ -19,8 +19,28 @@ public record ChatMessageResponse(
         String mediaUrl,
         String mediaMimeType,
         Long mediaSizeBytes,
-        Instant createdAt
+        Instant createdAt,
+        UUID callId,
+        String callStatus,
+        Integer callDurationSeconds
 ) {
+    public ChatMessageResponse(
+            UUID id,
+            UUID bookingId,
+            UUID senderId,
+            String senderName,
+            String senderRole,
+            String message,
+            String messageType,
+            MediaType mediaType,
+            String mediaUrl,
+            String mediaMimeType,
+            Long mediaSizeBytes,
+            Instant createdAt
+    ) {
+        this(id, bookingId, senderId, senderName, senderRole, message, messageType, mediaType, mediaUrl, mediaMimeType, mediaSizeBytes, createdAt, null, null, null);
+    }
+
     public ChatMessageResponse(
             UUID id,
             UUID bookingId,
@@ -30,7 +50,7 @@ public record ChatMessageResponse(
             String message,
             Instant createdAt
     ) {
-        this(id, bookingId, senderId, senderName, senderRole, message, "TEXT", null, null, null, null, createdAt);
+        this(id, bookingId, senderId, senderName, senderRole, message, "TEXT", null, null, null, null, createdAt, null, null, null);
     }
 
     public ChatMessageResponse withoutSignedUrl() {
@@ -46,7 +66,10 @@ public record ChatMessageResponse(
                 null,
                 mediaMimeType,
                 mediaSizeBytes,
-                createdAt
+                createdAt,
+                callId,
+                callStatus,
+                callDurationSeconds
         );
     }
 }

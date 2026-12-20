@@ -323,7 +323,8 @@ public class WebSocketSyncService {
         String dest = "/topic/bookings/" + booking.getId() + "/chat";
         String preview = (chatMessage.message() != null && !chatMessage.message().isBlank())
                 ? chatMessage.message()
-                : (chatMessage.mediaType() == com.nhom6.motofix.enums.MediaType.VIDEO ? "[Video]" : "[Hình ảnh]");
+                : ("CALL".equals(chatMessage.messageType()) ? "Cuộc gọi thoại"
+                : (chatMessage.mediaType() == com.nhom6.motofix.enums.MediaType.VIDEO ? "[Video]" : "[Hình ảnh]"));
         SyncEventPayload payload = SyncEventPayload.of(
                 SyncEventType.CHAT_MESSAGE,
                 booking.getId(),
@@ -333,6 +334,37 @@ public class WebSocketSyncService {
                 preview,
                 chatMessage.withoutSignedUrl(),
                 "/api/bookings/" + booking.getId() + "/messages"
+        );
+        eventPublisher.publishEvent(new BookingSyncApplicationEvent(dest, payload));
+    }
+
+    /**
+     * Phát sự kiện cuộc gọi thoại Stream (VOICE_CALL_RINGING, VOICE_CALL_ACCEPTED, VOICE_CALL_ENDED).
+     * Destination: /topic/bookings/{bookingId}
+     */
+    public void notifyVoiceCallEvent(
+            Booking booking,
+            SyncEventType eventType,
+            com.nhom6.motofix.dto.respond.VoiceCallResponse call,
+            UUID actorId
+    ) {
+        if (booking == null || call == null || eventType == null) return;
+        String dest = "/topic/bookings/" + booking.getId();
+        String message = switch (eventType) {
+            case VOICE_CALL_RINGING -> "Cuộc gọi thoại đến";
+            case VOICE_CALL_ACCEPTED -> "Cuộc gọi đã được kết nối";
+            case VOICE_CALL_ENDED -> "Cuộc gọi đã kết thúc";
+            default -> "Cập nhật cuộc gọi";
+        };
+        SyncEventPayload payload = SyncEventPayload.of(
+                eventType,
+                booking.getId(),
+                booking.getStatus(),
+                null,
+                actorId,
+                message,
+                call,
+                "/api/bookings/" + booking.getId() + "/voice-calls/active"
         );
         eventPublisher.publishEvent(new BookingSyncApplicationEvent(dest, payload));
     }
