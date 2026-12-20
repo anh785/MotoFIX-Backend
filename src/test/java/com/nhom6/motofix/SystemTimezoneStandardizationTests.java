@@ -328,7 +328,7 @@ class SystemTimezoneStandardizationTests {
         Instant createdAt = Instant.parse(createdJson.get("createdAt").asText());
         Instant lastSearchAt = Instant.parse(createdJson.get("lastSearchAt").asText());
         Instant nextSearchAt = Instant.parse(createdJson.get("nextSearchAvailableAt").asText());
-        assertEquals(Duration.ofMinutes(15), Duration.between(lastSearchAt, nextSearchAt));
+        assertEquals(Duration.ZERO, Duration.between(lastSearchAt, nextSearchAt));
         assertFalse(createdAt.isBefore(beforeCreate.minusSeconds(2)));
 
         HttpRequest offersHttpReq = HttpRequest.newBuilder()

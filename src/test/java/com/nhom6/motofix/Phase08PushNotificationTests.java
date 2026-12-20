@@ -28,11 +28,14 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.http.MediaType;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.context.WebApplicationContext;
 
 import java.util.ArrayList;
@@ -42,7 +45,9 @@ import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.Mockito.after;
 import static org.mockito.Mockito.atLeastOnce;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.timeout;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -77,6 +82,10 @@ class Phase08PushNotificationTests {
     private PushNotificationService pushNotificationService;
     @Autowired
     private PushNotificationEventListener pushEventListener;
+    @Autowired
+    private ApplicationEventPublisher eventPublisher;
+    @Autowired
+    private PlatformTransactionManager transactionManager;
 
     @MockitoBean
     private ExpoPushClient expoPushClient;
@@ -373,5 +382,102 @@ class Phase08PushNotificationTests {
         assertEquals("OFFER_NEW", captured.get(0).data().get("eventType"));
         assertEquals("PROVIDER", captured.get(0).data().get("targetRole"));
         assertEquals(bookingId.toString(), captured.get(0).data().get("bookingId"));
+    }
+
+    @Test
+    @DisplayName("OfferBatchPushApplicationEvent does NOT dispatch when surrounding transaction rolls back")
+    void offerBatchPushDoesNotDispatchOnRollback() {
+        User prov = createTestUser("rbprov", "PROVIDER");
+        ProviderProfile profile = new ProviderProfile();
+        profile.setUser(prov);
+        profile.setBusinessName("Rollback Garage");
+        profile.setAddress("Addr RB");
+        profile.setBaseLat(10.77f);
+        profile.setBaseLng(106.70f);
+        profile.setApprovalStatus(ApprovalStatus.APPROVED);
+        profile = providerProfileRepository.save(profile);
+        createdProviderIds.add(profile.getId());
+
+        String tok = "ExponentPushToken[" + UUID.randomUUID() + "]";
+        createdTokens.add(tok);
+        UserPushToken t = new UserPushToken();
+        t.setUser(prov);
+        t.setExpoPushToken(tok);
+        t.setPlatform("ANDROID");
+        t.setActiveRole("PROVIDER");
+        t.setActive(true);
+        pushTokenRepository.save(t);
+
+        UUID providerId = profile.getId();
+        UUID bookingId = UUID.randomUUID();
+        new TransactionTemplate(transactionManager).executeWithoutResult(status -> {
+            eventPublisher.publishEvent(new OfferBatchPushApplicationEvent(
+                    bookingId,
+                    List.of(new OfferBatchPushApplicationEvent.OfferPushTarget(
+                            providerId, UUID.randomUUID(), UUID.randomUUID()))
+            ));
+            status.setRollbackOnly();
+        });
+
+        verify(expoPushClient, after(500).never()).sendBatch(anyList());
+    }
+
+    @Test
+    @DisplayName("sendBatchMessages chunks at 100 and deactivates only DeviceNotRegistered tokens on partial failure")
+    void sendBatchMessagesChunksAt100AndHandlesPartialFailure() {
+        User uValid = createTestUser("chunkok", "PROVIDER");
+        User uStale = createTestUser("chunkstale", "PROVIDER");
+
+        String tokValid = "ExponentPushToken[" + UUID.randomUUID() + "]";
+        String tokStale = "ExponentPushToken[" + UUID.randomUUID() + "]";
+        createdTokens.add(tokValid);
+        createdTokens.add(tokStale);
+
+        UserPushToken t1 = new UserPushToken();
+        t1.setUser(uValid);
+        t1.setExpoPushToken(tokValid);
+        t1.setPlatform("ANDROID");
+        t1.setActiveRole("PROVIDER");
+        t1.setActive(true);
+        pushTokenRepository.save(t1);
+
+        UserPushToken t2 = new UserPushToken();
+        t2.setUser(uStale);
+        t2.setExpoPushToken(tokStale);
+        t2.setPlatform("ANDROID");
+        t2.setActiveRole("PROVIDER");
+        t2.setActive(true);
+        pushTokenRepository.save(t2);
+
+        List<ExpoPushClient.ExpoPushMessage> messages = new ArrayList<>(125);
+        for (int i = 0; i < 123; i++) {
+            messages.add(new ExpoPushClient.ExpoPushMessage(
+                    "ExponentPushToken[synthetic-" + i + "]", "Title", "Body", "rescue_offers_v2", "default", "high", Map.of()));
+        }
+        messages.add(new ExpoPushClient.ExpoPushMessage(
+                tokValid, "Title", "Body", "rescue_offers_v2", "default", "high", Map.of()));
+        messages.add(new ExpoPushClient.ExpoPushMessage(
+                tokStale, "Title", "Body", "rescue_offers_v2", "default", "high", Map.of()));
+
+        List<Integer> chunkSizes = new ArrayList<>();
+        when(expoPushClient.sendBatch(anyList())).thenAnswer(inv -> {
+            List<ExpoPushClient.ExpoPushMessage> chunk = inv.getArgument(0);
+            chunkSizes.add(chunk.size());
+            List<ExpoPushTicket> tickets = new ArrayList<>(chunk.size());
+            for (ExpoPushClient.ExpoPushMessage m : chunk) {
+                if (tokStale.equals(m.to())) {
+                    tickets.add(new ExpoPushTicket(null, m.to(), "error", "DeviceNotRegistered", "Gone"));
+                } else {
+                    tickets.add(new ExpoPushTicket("ticket-" + UUID.randomUUID(), m.to(), "ok", null, null));
+                }
+            }
+            return tickets;
+        });
+
+        pushNotificationService.sendBatchMessages(messages, "chunk-test");
+
+        assertEquals(List.of(100, 25), chunkSizes);
+        assertTrue(pushTokenRepository.findByExpoPushToken(tokValid).orElseThrow().isActive());
+        assertFalse(pushTokenRepository.findByExpoPushToken(tokStale).orElseThrow().isActive());
     }
 }
